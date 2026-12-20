@@ -1,4 +1,1 @@
-# Aquí puedes añadir tus propias empresas, una por línea: ticker de Yahoo Finance, nombre, grupo
-# Ejemplo (quita la almohadilla para activarlo):
-# SPOT,Spotify,Mis empresas
-ticker,nombre,indice
+ENO.MC,Elecnor, Mis empresas
