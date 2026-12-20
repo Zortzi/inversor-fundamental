@@ -1,0 +1,126 @@
+ticker,nombre,indice
+AAPL,Apple,Semilla EE. UU.
+MSFT,Microsoft,Semilla EE. UU.
+GOOGL,Alphabet,Semilla EE. UU.
+AMZN,Amazon,Semilla EE. UU.
+NVDA,NVIDIA,Semilla EE. UU.
+META,Meta Platforms,Semilla EE. UU.
+BRK-B,Berkshire Hathaway,Semilla EE. UU.
+JPM,JPMorgan Chase,Semilla EE. UU.
+JNJ,Johnson & Johnson,Semilla EE. UU.
+V,Visa,Semilla EE. UU.
+PG,Procter & Gamble,Semilla EE. UU.
+XOM,Exxon Mobil,Semilla EE. UU.
+UNH,UnitedHealth,Semilla EE. UU.
+HD,Home Depot,Semilla EE. UU.
+KO,Coca-Cola,Semilla EE. UU.
+PEP,PepsiCo,Semilla EE. UU.
+COST,Costco,Semilla EE. UU.
+LLY,Eli Lilly,Semilla EE. UU.
+AVGO,Broadcom,Semilla EE. UU.
+MA,Mastercard,Semilla EE. UU.
+NESN.SW,Nestlé,Semilla Europa
+ROG.SW,Roche,Semilla Europa
+NOVN.SW,Novartis,Semilla Europa
+UBSG.SW,UBS,Semilla Europa
+ZURN.SW,Zurich Insurance,Semilla Europa
+ABBN.SW,ABB,Semilla Europa
+CFR.SW,Richemont,Semilla Europa
+GIVN.SW,Givaudan,Semilla Europa
+LONN.SW,Lonza,Semilla Europa
+SIKA.SW,Sika,Semilla Europa
+MC.PA,LVMH,Semilla Europa
+OR.PA,L'Oréal,Semilla Europa
+RMS.PA,Hermès,Semilla Europa
+TTE.PA,TotalEnergies,Semilla Europa
+SAN.PA,Sanofi,Semilla Europa
+AIR.PA,Airbus,Semilla Europa
+SU.PA,Schneider Electric,Semilla Europa
+AI.PA,Air Liquide,Semilla Europa
+BNP.PA,BNP Paribas,Semilla Europa
+CS.PA,AXA,Semilla Europa
+EL.PA,EssilorLuxottica,Semilla Europa
+SAF.PA,Safran,Semilla Europa
+DG.PA,Vinci,Semilla Europa
+KER.PA,Kering,Semilla Europa
+DSY.PA,Dassault Systèmes,Semilla Europa
+CAP.PA,Capgemini,Semilla Europa
+RI.PA,Pernod Ricard,Semilla Europa
+ORA.PA,Orange,Semilla Europa
+SAP.DE,SAP,Semilla Europa
+SIE.DE,Siemens,Semilla Europa
+ALV.DE,Allianz,Semilla Europa
+DTE.DE,Deutsche Telekom,Semilla Europa
+MBG.DE,Mercedes-Benz,Semilla Europa
+BMW.DE,BMW,Semilla Europa
+VOW3.DE,Volkswagen,Semilla Europa
+BAS.DE,BASF,Semilla Europa
+ADS.DE,Adidas,Semilla Europa
+IFX.DE,Infineon,Semilla Europa
+MUV2.DE,Munich Re,Semilla Europa
+DHL.DE,DHL Group,Semilla Europa
+DB1.DE,Deutsche Börse,Semilla Europa
+RHM.DE,Rheinmetall,Semilla Europa
+EOAN.DE,E.ON,Semilla Europa
+BAYN.DE,Bayer,Semilla Europa
+DBK.DE,Deutsche Bank,Semilla Europa
+ITX.MC,Inditex,Semilla Europa
+SAN.MC,Banco Santander,Semilla Europa
+BBVA.MC,BBVA,Semilla Europa
+IBE.MC,Iberdrola,Semilla Europa
+TEF.MC,Telefónica,Semilla Europa
+REP.MC,Repsol,Semilla Europa
+AMS.MC,Amadeus,Semilla Europa
+CABK.MC,CaixaBank,Semilla Europa
+FER.MC,Ferrovial,Semilla Europa
+ELE.MC,Endesa,Semilla Europa
+NTGY.MC,Naturgy,Semilla Europa
+ACS.MC,ACS,Semilla Europa
+ASML.AS,ASML,Semilla Europa
+INGA.AS,ING,Semilla Europa
+PHIA.AS,Philips,Semilla Europa
+AD.AS,Ahold Delhaize,Semilla Europa
+HEIA.AS,Heineken,Semilla Europa
+ADYEN.AS,Adyen,Semilla Europa
+PRX.AS,Prosus,Semilla Europa
+SHEL.L,Shell,Semilla Europa
+AZN.L,AstraZeneca,Semilla Europa
+HSBA.L,HSBC,Semilla Europa
+ULVR.L,Unilever,Semilla Europa
+BP.L,BP,Semilla Europa
+GSK.L,GSK,Semilla Europa
+RIO.L,Rio Tinto,Semilla Europa
+DGE.L,Diageo,Semilla Europa
+BATS.L,British American Tobacco,Semilla Europa
+REL.L,RELX,Semilla Europa
+LSEG.L,London Stock Exchange Group,Semilla Europa
+BARC.L,Barclays,Semilla Europa
+LLOY.L,Lloyds Banking Group,Semilla Europa
+GLEN.L,Glencore,Semilla Europa
+ENEL.MI,Enel,Semilla Europa
+ISP.MI,Intesa Sanpaolo,Semilla Europa
+UCG.MI,UniCredit,Semilla Europa
+ENI.MI,Eni,Semilla Europa
+RACE.MI,Ferrari,Semilla Europa
+G.MI,Generali,Semilla Europa
+NOVO-B.CO,Novo Nordisk,Semilla Europa
+MAERSK-B.CO,A.P. Moller-Maersk,Semilla Europa
+EQNR.OL,Equinor,Semilla Europa
+ERIC-B.ST,Ericsson,Semilla Europa
+VOLV-B.ST,Volvo,Semilla Europa
+ATCO-A.ST,Atlas Copco,Semilla Europa
+SAND.ST,Sandvik,Semilla Europa
+NDA-SE.ST,Nordea,Semilla Europa
+NESTE.HE,Neste,Semilla Europa
+NOKIA.HE,Nokia,Semilla Europa
+ABI.BR,AB InBev,Semilla Europa
+7203.T,Toyota,Semilla resto del mundo
+6758.T,Sony,Semilla resto del mundo
+0700.HK,Tencent,Semilla resto del mundo
+9988.HK,Alibaba,Semilla resto del mundo
+RELIANCE.NS,Reliance Industries,Semilla resto del mundo
+TCS.NS,Tata Consultancy Services,Semilla resto del mundo
+VALE3.SA,Vale,Semilla resto del mundo
+BHP.AX,BHP,Semilla resto del mundo
+005930.KS,Samsung Electronics,Semilla resto del mundo
+TSM,TSMC,Semilla resto del mundo

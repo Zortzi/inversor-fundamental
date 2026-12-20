@@ -1,0 +1,255 @@
+"""Dashboard de análisis fundamental (Streamlit)."""
+import json
+import os
+import sys
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+RAIZ = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, RAIZ)
+from core.scoring import BLOQUES, NOMBRES_BLOQUE, SIN_DATOS, clasificar, puntuacion_total  # noqa: E402
+
+st.set_page_config(page_title="Análisis fundamental", page_icon="📊", layout="wide")
+
+with open(os.path.join(RAIZ, "config.json"), encoding="utf-8") as f:
+    CFG = json.load(f)
+
+
+@st.cache_data(show_spinner=False)
+def cargar():
+    d = os.path.join(RAIZ, "data")
+    real = os.path.exists(os.path.join(d, "latest.csv"))
+    pref = "" if real else "demo_"
+    df = pd.read_csv(os.path.join(d, pref + "latest.csv"))
+    hist = pd.read_csv(os.path.join(d, pref + "history.csv"))
+    meta = {}
+    ruta_meta = os.path.join(d, "meta.json" if real else "demo_meta.json")
+    if os.path.exists(ruta_meta):
+        with open(ruta_meta, encoding="utf-8") as f:
+            meta = json.load(f)
+    return df, hist, meta, not real
+
+
+df, hist, meta, es_demo = cargar()
+
+st.title("📊 Análisis fundamental de empresas")
+if es_demo:
+    st.warning("**Datos de demostración (empresas ficticias).** Aún no se ha ejecutado la actualización "
+               "automática; cuando se ejecute, aquí aparecerán las empresas reales.")
+else:
+    st.caption(f"Última actualización: {meta.get('actualizado_utc', '—')} UTC · "
+               f"{meta.get('empresas_ok', len(df))} empresas analizadas")
+
+# ---------------------------------------------------------------- barra lateral
+sb = st.sidebar
+sb.header("Pesos de la puntuación")
+pesos = {}
+for b in BLOQUES:
+    pesos[b] = sb.slider(NOMBRES_BLOQUE[b], 0, 100, int(CFG["pesos"][b]), 5, key=f"w_{b}")
+if sum(pesos.values()) == 0:
+    sb.error("Pon al menos un peso mayor que 0.")
+    st.stop()
+sb.caption("Los pesos se normalizan automáticamente (no hace falta que sumen 100).")
+
+sb.header("Filtros")
+texto = sb.text_input("Buscar empresa o ticker")
+regiones = sb.multiselect("Región", sorted(df["region"].dropna().unique()),
+                          default=sorted(df["region"].dropna().unique()))
+paises = sb.multiselect("País", sorted(df["pais"].dropna().unique()))
+sectores = sb.multiselect("Sector", sorted(df["sector_es"].dropna().unique()))
+clases = sb.multiselect("Clasificación", [t[1] for t in CFG["tramos"]] + [SIN_DATOS])
+cap_min = sb.number_input("Capitalización mínima (M€)", 0, 5_000_000, 0, 1000)
+analistas_min = sb.slider("Mínimo de analistas", 0, 40, 0)
+cob_min = sb.slider("Cobertura mínima de datos (%)", 0, 100, 50, 10)
+ocultar_antiguos = sb.checkbox("Ocultar empresas con datos antiguos", value=False)
+
+# ---------------------------------------------------------------- puntuación
+d = df.copy()
+d["total"] = puntuacion_total(d, pesos)
+d["clasificacion"] = clasificar(d["total"], CFG["tramos"])
+
+m = d["region"].isin(regiones)
+if paises:
+    m &= d["pais"].isin(paises)
+if sectores:
+    m &= d["sector_es"].isin(sectores)
+if clases:
+    m &= d["clasificacion"].isin(clases)
+if texto:
+    t = texto.lower()
+    m &= d["nombre"].str.lower().str.contains(t, na=False) | d["ticker"].str.lower().str.contains(t, na=False)
+m &= d["cap_mercado_eur_m"].fillna(0) >= cap_min
+m &= d["n_analistas"].fillna(0) >= analistas_min
+m &= d["cobertura"].fillna(0) >= cob_min
+if ocultar_antiguos and "datos_antiguos" in d:
+    m &= ~d["datos_antiguos"].astype(bool)
+v = d[m].sort_values("total", ascending=False, na_position="last").reset_index(drop=True)
+v.insert(0, "#", v.index + 1)
+
+tab1, tab2, tab3, tab4 = st.tabs(["🏆 Ranking", "📈 Gráficos", "🔎 Ficha de empresa", "ℹ️ Cómo funciona"])
+
+# ---------------------------------------------------------------- ranking
+with tab1:
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Empresas mostradas", len(v))
+    c2.metric("Mejor nota", f"{v['total'].max():.1f}" if v["total"].notna().any() else "—")
+    c3.metric("Nota media", f"{v['total'].mean():.1f}" if v["total"].notna().any() else "—")
+    c4.metric("Sobresaliente + Calidad", int(v["clasificacion"].isin(["Sobresaliente", "Calidad"]).sum()))
+
+    cols = {
+        "#": "#", "ticker": "Ticker", "nombre": "Empresa", "pais": "País", "sector_es": "Sector",
+        "total": "Nota", "clasificacion": "Clasificación",
+        "s_calidad": "Calidad", "s_crecimiento": "Crecim.", "s_solidez": "Solidez",
+        "s_valoracion": "Valoración", "s_consenso": "Consenso",
+        "cap_mercado_eur_m": "Cap. (M€)", "per": "PER", "ev_ebitda": "EV/EBITDA", "roic": "ROIC %",
+        "upside": "Potencial analistas %", "n_analistas": "Nº analistas", "cobertura": "Datos %",
+    }
+    tabla = v[[c for c in cols if c in v]].rename(columns=cols)
+    barra = lambda t: st.column_config.ProgressColumn(t, min_value=0, max_value=100, format="%.0f")  # noqa: E731
+    st.dataframe(
+        tabla, hide_index=True, width="stretch", height=620,
+        column_config={
+            "Nota": st.column_config.ProgressColumn("Nota", min_value=0, max_value=100, format="%.1f"),
+            "Calidad": barra("Calidad"), "Crecim.": barra("Crecim."), "Solidez": barra("Solidez"),
+            "Valoración": barra("Valoración"), "Consenso": barra("Consenso"),
+            "Cap. (M€)": st.column_config.NumberColumn(format="%,.0f"),
+            "PER": st.column_config.NumberColumn(format="%.1f"),
+            "EV/EBITDA": st.column_config.NumberColumn(format="%.1f"),
+            "ROIC %": st.column_config.NumberColumn(format="%.1f"),
+            "Potencial analistas %": st.column_config.NumberColumn(format="%.1f"),
+            "Nº analistas": st.column_config.NumberColumn(format="%.0f"),
+            "Datos %": st.column_config.NumberColumn(format="%.0f"),
+        })
+    st.caption("Pincha en el título de cualquier columna para reordenar. Las barras de bloque van de 0 (peor "
+               "del sector) a 100 (mejor del sector). Un hueco significa dato no disponible, no un cero.")
+    st.download_button("⬇️ Descargar esta tabla (CSV)", v.to_csv(index=False).encode("utf-8"),
+                       "ranking_filtrado.csv", "text/csv")
+
+# ---------------------------------------------------------------- gráficos
+with tab2:
+    if v["total"].notna().sum() == 0:
+        st.info("No hay empresas con nota para mostrar con estos filtros.")
+    else:
+        top = v.dropna(subset=["total"]).head(15).iloc[::-1]
+        fig = px.bar(top, x="total", y="nombre", orientation="h", color="clasificacion",
+                     title="Top 15 por nota total", labels={"total": "Nota", "nombre": ""})
+        fig.update_layout(height=480, xaxis_range=[0, 100])
+        st.plotly_chart(fig, width="stretch")
+
+        esc = v.dropna(subset=["s_calidad", "s_valoracion", "total"]).copy()
+        esc["cap_plot"] = esc["cap_mercado_eur_m"].fillna(esc["cap_mercado_eur_m"].median()).clip(lower=1)
+        fig2 = px.scatter(esc, x="s_valoracion", y="s_calidad", size="cap_plot", color="total",
+                          hover_name="nombre", hover_data=["ticker", "pais", "sector_es"],
+                          color_continuous_scale="RdYlGn", range_color=[20, 80], size_max=35,
+                          title="Calidad frente a valoración (arriba a la derecha: buena y barata)",
+                          labels={"s_valoracion": "Valoración (más alto = más barata)",
+                                  "s_calidad": "Calidad y rentabilidad", "total": "Nota"})
+        fig2.add_hline(y=50, line_dash="dot", opacity=.4)
+        fig2.add_vline(x=50, line_dash="dot", opacity=.4)
+        fig2.update_layout(height=520)
+        st.plotly_chart(fig2, width="stretch")
+
+        g1, g2 = st.columns(2)
+        porsec = v.groupby("sector_es")["total"].agg(["mean", "count"]).reset_index().sort_values("mean")
+        g1.plotly_chart(px.bar(porsec, x="mean", y="sector_es", orientation="h", title="Nota media por sector",
+                               labels={"mean": "Nota media", "sector_es": ""}), width="stretch")
+        porpais = v.groupby("pais")["total"].agg(["mean", "count"]).reset_index()
+        porpais = porpais[porpais["count"] >= 3].sort_values("mean")
+        g2.plotly_chart(px.bar(porpais, x="mean", y="pais", orientation="h",
+                               title="Nota media por país (mín. 3 empresas)",
+                               labels={"mean": "Nota media", "pais": ""}), width="stretch")
+
+# ---------------------------------------------------------------- ficha
+with tab3:
+    if v.empty:
+        st.info("No hay empresas con estos filtros.")
+    else:
+        etiquetas = (v["nombre"].astype(str) + " (" + v["ticker"].astype(str) + ")").tolist()
+        elegida = st.selectbox("Empresa", etiquetas)
+        r = v.iloc[etiquetas.index(elegida)]
+        st.subheader(f"{r['nombre']}  ·  {r['ticker']}")
+        st.caption(f"{r['pais']} · {r['sector_es']} · {r.get('industria', '')} · ejercicio {int(r['ejercicio'])}"
+                   + ("  ·  ⚠️ datos de una actualización anterior" if bool(r.get("datos_antiguos")) else ""))
+        a, b, c, e = st.columns(4)
+        a.metric("Nota", "—" if pd.isna(r["total"]) else f"{r['total']:.1f}", r["clasificacion"], delta_color="off")
+        b.metric("Capitalización", "—" if pd.isna(r["cap_mercado_eur_m"]) else f"{r['cap_mercado_eur_m']:,.0f} M€")
+        c.metric("Precio", f"{r['precio']:,.2f} {r['moneda']}")
+        e.metric("Potencial al precio objetivo",
+                 "—" if pd.isna(r["upside"]) else f"{r['upside']:+.1f} %",
+                 None if pd.isna(r["n_analistas"]) else f"{int(r['n_analistas'])} analistas", delta_color="off")
+
+        izq, der = st.columns([1, 1])
+        bl = pd.DataFrame({"Bloque": [NOMBRES_BLOQUE[b] for b in BLOQUES],
+                           "Nota": [r.get("s_" + b, np.nan) for b in BLOQUES]})
+        fig = px.bar(bl, x="Nota", y="Bloque", orientation="h", range_x=[0, 100], title="Nota por bloque (vs. su sector)")
+        fig.update_layout(height=330, yaxis={"autorange": "reversed"})
+        izq.plotly_chart(fig, width="stretch")
+
+        h = hist[hist["ticker"] == r["ticker"]].sort_values("anio")
+        if len(h):
+            series = [c for c in ("ingresos", "beneficio_neto", "fcf") if c in h]
+            nombres = {"ingresos": "Ingresos", "beneficio_neto": "Beneficio neto", "fcf": "Flujo de caja libre"}
+            largo = h.melt(id_vars="anio", value_vars=series).replace(nombres)
+            fig = px.bar(largo, x="anio", y="value", color="variable", barmode="group",
+                         title="Evolución (millones de €)", labels={"value": "M€", "anio": "", "variable": ""})
+            fig.update_layout(height=330, xaxis={"type": "category"})
+            der.plotly_chart(fig, width="stretch")
+
+        def fmt(x, suf=""):
+            return "—" if pd.isna(x) else f"{x:,.1f}{suf}"
+
+        k1, k2, k3 = st.columns(3)
+        k1.markdown("**Calidad y crecimiento**")
+        k1.table(pd.DataFrame({"Ratio": ["ROIC", "ROE", "Margen EBITDA", "Margen neto", "Crec. ingresos (anual)",
+                                         "Crec. BPA (anual)", "Crec. FCF (anual)"],
+                               "Valor": [fmt(r["roic"], " %"), fmt(r["roe"], " %"), fmt(r["margen_ebitda"], " %"),
+                                         fmt(r["margen_neto"], " %"), fmt(r["crec_ingresos"], " %"),
+                                         fmt(r["crec_bpa"], " %"), fmt(r["crec_fcf"], " %")]}).set_index("Ratio"))
+        k2.markdown("**Solidez y valoración**")
+        k2.table(pd.DataFrame({"Ratio": ["Deuda neta / EBITDA", "Cobertura de intereses", "Piotroski (0-9)", "Altman Z",
+                                         "PER", "EV/EBITDA", "Rentab. FCF", "Margen seguridad DCF"],
+                               "Valor": [fmt(r["deuda_neta_ebitda"]), fmt(r["cobertura_intereses"]),
+                                         fmt(r["piotroski"]), fmt(r["altman_z"]), fmt(r["per"]), fmt(r["ev_ebitda"]),
+                                         fmt(r["fcf_yield"], " %"), fmt(r["margen_dcf"], " %")]}).set_index("Ratio"))
+        k3.markdown("**Consenso de analistas**")
+        k3.table(pd.DataFrame({"Dato": ["Recomendación media (1 comprar - 5 vender)", "Precio objetivo medio",
+                                        "Potencial", "Nº de analistas", "Cobertura de datos"],
+                               "Valor": [fmt(r["rec_media"]), fmt(r["precio_objetivo"]), fmt(r["upside"], " %"),
+                                         fmt(r["n_analistas"]).replace(".0", ""), fmt(r["cobertura"], " %")]}).set_index("Dato"))
+
+# ---------------------------------------------------------------- explicación
+with tab4:
+    st.markdown(f"""
+### Cómo se calcula la nota (0-100)
+Cada ratio se convierte en un **percentil dentro de su sector** (0 = el peor del sector, 100 = el mejor; si el
+sector tiene menos de {CFG['min_grupo_sector']} empresas se compara con todo el universo). Los ratios se agrupan en cinco bloques
+y la nota total es la media ponderada con los pesos de la barra lateral.
+
+| Bloque | Ratios |
+|---|---|
+| Calidad y rentabilidad | ROIC, ROE, margen EBITDA, margen neto |
+| Crecimiento | Crecimiento anual compuesto de ingresos, beneficio por acción y flujo de caja libre (hasta 5 años) |
+| Solidez financiera | Deuda neta/EBITDA, cobertura de intereses, Piotroski F-score, Altman Z |
+| Valoración | PER, EV/EBITDA, rentabilidad por flujo de caja libre, margen de seguridad de un DCF sencillo (y precio/valor contable en financieras) |
+| Consenso de analistas | Recomendación media y potencial hasta el precio objetivo (solo si hay al menos {CFG['min_analistas']} analistas) |
+
+**Clasificación:** {", ".join(f"{n} (≥ {m})" for m, n in sorted(CFG['tramos'], key=lambda t: -t[0])[:-1])} y Alto riesgo.
+Como la nota es relativa al sector, la media ronda 50: superar 85 es excepcional.
+
+**Reglas importantes**
+- Un dato que falta **no cuenta como cero**: el bloque (o la nota) se calcula con lo disponible y se indica el
+  porcentaje de datos en la columna *Datos %*. Hacen falta al menos 3 bloques para dar nota.
+- **Bancos y aseguradoras** no se puntúan con ROIC, EBITDA, deuda/EBITDA ni FCF (no tienen sentido para ellos);
+  se evalúan con ROE, márgenes, crecimiento, PER, precio/valor contable y consenso.
+- El **DCF** es una estimación muy simple (flujo de caja libre actual, crecimiento que converge al {CFG['dcf']['crecimiento_terminal']*100:.0f} %,
+  descuento al {CFG['dcf']['tasa_descuento']*100:.0f} %). Es orientativo.
+- El **consenso** procede de Yahoo Finance y mezcla analistas de bancos (que tienden a recomendar comprar).
+  Úsalo como un filtro más, no como criterio único.
+
+> Esta herramienta es un **filtro de cribado**, no una recomendación de inversión. Revisa siempre las
+> empresas que te interesen (resultados, noticias, contexto) antes de tomar decisiones.
+""")

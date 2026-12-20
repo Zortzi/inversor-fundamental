@@ -1,0 +1,32 @@
+{
+  "pesos": {
+    "calidad": 25,
+    "crecimiento": 20,
+    "solidez": 20,
+    "valoracion": 20,
+    "consenso": 15
+  },
+  "tramos": [
+    [85, "Sobresaliente"],
+    [70, "Calidad"],
+    [55, "Aceptable"],
+    [40, "Débil"],
+    [0, "Alto riesgo"]
+  ],
+  "dcf": {
+    "tasa_descuento": 0.09,
+    "crecimiento_terminal": 0.02,
+    "anios": 5,
+    "crecimiento_max": 0.12,
+    "crecimiento_por_defecto": 0.03
+  },
+  "min_analistas": 3,
+  "min_grupo_sector": 8,
+  "universo": {
+    "sp500_wikipedia": true,
+    "europa_wikipedia": true,
+    "archivos": ["universo_semilla.csv", "universo_extra.csv"]
+  },
+  "pausa_segundos": 0.4,
+  "pausa_reintento": 10
+}

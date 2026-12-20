@@ -1,0 +1,292 @@
+"""Cálculo de métricas fundamentales a partir de los estados financieros anuales.
+
+Todo el cálculo de ratios se hace en la moneda de cotización de la acción, para
+poder combinar balances (moneda financiera) con precio y capitalización.
+"""
+import math
+
+import numpy as np
+import pandas as pd
+
+NAN = float("nan")
+
+# campo interno -> (estado financiero, nombres posibles de la fila en Yahoo Finance)
+FILAS = {
+    "ingresos": ("income", "Total Revenue", "Operating Revenue"),
+    "beneficio_bruto": ("income", "Gross Profit"),
+    "ebit": ("income", "EBIT", "Operating Income"),
+    "ebitda": ("income", "EBITDA", "Normalized EBITDA"),
+    "beneficio_neto": ("income", "Net Income", "Net Income Common Stockholders"),
+    "bai": ("income", "Pretax Income"),
+    "impuestos": ("income", "Tax Provision"),
+    "intereses": ("income", "Interest Expense", "Interest Expense Non Operating"),
+    "bpa": ("income", "Diluted EPS", "Basic EPS"),
+    "activos": ("balance", "Total Assets"),
+    "patrimonio": ("balance", "Stockholders Equity", "Common Stock Equity",
+                   "Total Equity Gross Minority Interest"),
+    "deuda": ("balance", "Total Debt"),
+    "efectivo": ("balance", "Cash Cash Equivalents And Short Term Investments",
+                 "Cash And Cash Equivalents"),
+    "activo_corriente": ("balance", "Current Assets"),
+    "pasivo_corriente": ("balance", "Current Liabilities"),
+    "pasivo_total": ("balance", "Total Liabilities Net Minority Interest"),
+    "retenidos": ("balance", "Retained Earnings"),
+    "acciones": ("balance", "Ordinary Shares Number", "Share Issued"),
+    "cfo": ("cash", "Operating Cash Flow", "Cash Flow From Continuing Operating Activities"),
+    "capex": ("cash", "Capital Expenditure"),
+    "fcf": ("cash", "Free Cash Flow"),
+}
+
+COLUMNAS_METRICAS = [
+    # calidad
+    "roic", "roe", "margen_ebitda", "margen_neto",
+    # crecimiento
+    "crec_ingresos", "crec_bpa", "crec_fcf",
+    # solidez
+    "deuda_neta_ebitda", "cobertura_intereses", "piotroski", "altman_z",
+    # valoración
+    "per", "ev_ebitda", "fcf_yield", "margen_dcf", "p_b", "p_b_fin",
+    # consenso
+    "rec_media", "upside", "n_analistas",
+]
+
+
+def _f(x):
+    """Convierte a float; devuelve NaN si no es un número válido."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return NAN
+    return NAN if (math.isnan(v) or math.isinf(v)) else v
+
+
+def _div(a, b):
+    a, b = _f(a), _f(b)
+    if math.isnan(a) or math.isnan(b) or b == 0:
+        return NAN
+    return a / b
+
+
+def _serie(df, nombres):
+    """Primera fila disponible entre `nombres`, como Serie ordenada por fecha."""
+    if df is None or getattr(df, "empty", True):
+        return pd.Series(dtype=float)
+    for n in nombres:
+        if n in df.index:
+            s = pd.to_numeric(df.loc[n], errors="coerce").dropna()
+            if len(s):
+                s.index = pd.to_datetime(s.index)
+                return s.sort_index()
+    return pd.Series(dtype=float)
+
+
+def tabla_anual(income, balance, cash, max_anios=5):
+    """Une los tres estados en una tabla con un ejercicio por fila (índice = año)."""
+    fuentes = {"income": income, "balance": balance, "cash": cash}
+    cols = {}
+    for campo, (fuente, *nombres) in FILAS.items():
+        s = _serie(fuentes[fuente], nombres)
+        if len(s):
+            cols[campo] = s
+    if not cols:
+        return pd.DataFrame()
+    df = pd.DataFrame(cols)
+    df = df.groupby(df.index.year).last()
+    df.index.name = "anio"
+    if "intereses" in df:
+        df["intereses"] = df["intereses"].abs()
+    if "cfo" in df and "capex" in df:
+        calc = df["cfo"] - df["capex"].abs()
+        df["fcf"] = df["fcf"].fillna(calc) if "fcf" in df else calc
+    return df.tail(max_anios)
+
+
+def cagr(serie):
+    """Crecimiento anual compuesto; NaN si hay valores no positivos o pocos datos."""
+    s = pd.Series(serie).dropna()
+    if len(s) < 2:
+        return NAN
+    a, b, n = s.iloc[0], s.iloc[-1], len(s) - 1
+    if a <= 0 or b <= 0:
+        return NAN
+    return (b / a) ** (1 / n) - 1
+
+
+def dcf_por_accion(fcf0, g, tasa, g_term, anios, deuda_neta, acciones):
+    """DCF de dos fases: el crecimiento baja linealmente de g a g_term en `anios`."""
+    if any(math.isnan(_f(x)) for x in (fcf0, g, deuda_neta, acciones)):
+        return NAN
+    if fcf0 <= 0 or acciones <= 0 or tasa <= g_term:
+        return NAN
+    flujo, valor = fcf0, 0.0
+    for t in range(1, anios + 1):
+        gt = g + (g_term - g) * (t - 1) / max(anios - 1, 1)
+        flujo *= 1 + gt
+        valor += flujo / (1 + tasa) ** t
+    terminal = flujo * (1 + g_term) / (tasa - g_term) / (1 + tasa) ** anios
+    return (valor + terminal - deuda_neta) / acciones
+
+
+def piotroski(a):
+    """F-score de Piotroski (0-9) con los datos disponibles; NaN si hay pocos."""
+    if len(a) < 2:
+        return NAN
+    u, p = a.iloc[-1], a.iloc[-2]
+
+    def roa(r):
+        return _div(r.get("beneficio_neto"), r.get("activos"))
+
+    def apal(r):
+        return _div(r.get("deuda"), r.get("activos"))
+
+    def liq(r):
+        return _div(r.get("activo_corriente"), r.get("pasivo_corriente"))
+
+    def mb(r):
+        return _div(r.get("beneficio_bruto"), r.get("ingresos"))
+
+    def rot(r):
+        return _div(r.get("ingresos"), r.get("activos"))
+
+    def pos(x):
+        return None if math.isnan(x) else x > 0
+
+    def menor(x, y):
+        return None if math.isnan(x) or math.isnan(y) else x < y
+
+    def mayor(x, y):
+        return None if math.isnan(x) or math.isnan(y) else x > y
+
+    cfo, ni = _f(u.get("cfo")), _f(u.get("beneficio_neto"))
+    acc_u, acc_p = _f(u.get("acciones")), _f(p.get("acciones"))
+    pruebas = [
+        pos(roa(u)),
+        pos(cfo),
+        mayor(roa(u), roa(p)),
+        mayor(cfo, ni),
+        menor(apal(u), apal(p)),
+        mayor(liq(u), liq(p)),
+        None if math.isnan(acc_u) or math.isnan(acc_p) else acc_u <= acc_p * 1.005,
+        mayor(mb(u), mb(p)),
+        mayor(rot(u), rot(p)),
+    ]
+    validas = [x for x in pruebas if x is not None]
+    if len(validas) < 6:
+        return NAN
+    return sum(validas) / len(validas) * 9
+
+
+def altman_z(u, mcap):
+    """Altman Z original (industriales). NaN si falta algún dato."""
+    ta = _f(u.get("activos"))
+    capital_trab = _f(u.get("activo_corriente")) - _f(u.get("pasivo_corriente"))
+    partes = [
+        1.2 * _div(capital_trab, ta),
+        1.4 * _div(u.get("retenidos"), ta),
+        3.3 * _div(u.get("ebit"), ta),
+        0.6 * _div(mcap, u.get("pasivo_total")),
+        1.0 * _div(u.get("ingresos"), ta),
+    ]
+    return NAN if any(math.isnan(x) for x in partes) else sum(partes)
+
+
+def calcular(info, anual, fx_fp, cfg, divisor_precio=1.0):
+    """Devuelve un dict con todas las métricas de una empresa.
+
+    info          dict de Yahoo Finance
+    anual         tabla anual en moneda financiera (ver tabla_anual)
+    fx_fp         tipo de cambio moneda financiera -> moneda de cotización
+    divisor_precio 100 si el precio cotiza en peniques/céntimos (GBp, ZAc...)
+    """
+    d = cfg["dcf"]
+    fx = _f(fx_fp)
+    if math.isnan(fx):
+        fx = NAN
+    monetarias = [c for c in anual.columns if c != "acciones"]
+    ap = anual.copy()
+    ap[monetarias] = ap[monetarias] * fx
+    u = ap.iloc[-1]
+
+    precio = _f(info.get("currentPrice") or info.get("regularMarketPrice")
+                or info.get("previousClose")) / divisor_precio
+    acciones = _f(info.get("impliedSharesOutstanding") or info.get("sharesOutstanding"))
+    mcap = precio * acciones
+    if math.isnan(mcap) and divisor_precio == 1:
+        mcap = _f(info.get("marketCap"))
+    if math.isnan(acciones) and not math.isnan(mcap) and precio > 0:
+        acciones = mcap / precio
+
+    sector = info.get("sector") or ""
+    financiera = sector == "Financial Services"
+
+    tasa_imp = _div(u.get("impuestos"), u.get("bai"))
+    tasa_imp = 0.25 if math.isnan(tasa_imp) else min(max(tasa_imp, 0.0), 0.4)
+
+    ni, ebit, ebitda = _f(u.get("beneficio_neto")), _f(u.get("ebit")), _f(u.get("ebitda"))
+    patrimonio, deuda, efectivo = _f(u.get("patrimonio")), _f(u.get("deuda")), _f(u.get("efectivo"))
+    fcf = _f(u.get("fcf"))
+    deuda_neta = deuda - efectivo if not (math.isnan(deuda) or math.isnan(efectivo)) else NAN
+
+    capital = patrimonio + deuda - efectivo if not math.isnan(deuda_neta) else NAN
+    roic = _div(ebit * (1 - tasa_imp), capital) if (not math.isnan(capital) and capital > 0) else NAN
+    roe = _div(ni, patrimonio) if patrimonio > 0 else NAN
+
+    # deuda neta / EBITDA: si el EBITDA es <= 0 con deuda neta positiva, se penaliza con 99
+    if math.isnan(deuda_neta) or math.isnan(ebitda):
+        dn_ebitda = NAN
+    elif ebitda <= 0:
+        dn_ebitda = 99.0 if deuda_neta > 0 else NAN
+    else:
+        dn_ebitda = deuda_neta / ebitda
+
+    intereses = _f(u.get("intereses"))
+    cobertura = NAN if (math.isnan(intereses) or intereses <= 0) else _div(ebit, intereses)
+    if not math.isnan(cobertura):
+        cobertura = max(min(cobertura, 50.0), -10.0)
+
+    # crecimiento
+    crec_ing = cagr(ap["ingresos"]) if "ingresos" in ap else NAN
+    serie_bpa = ap["bpa"] if "bpa" in ap else (ap["beneficio_neto"] if "beneficio_neto" in ap else pd.Series(dtype=float))
+    crec_bpa = cagr(serie_bpa)
+    crec_fcf = cagr(ap["fcf"]) if "fcf" in ap else NAN
+
+    # valoración
+    per = _div(mcap, ni) if (not math.isnan(ni) and ni > 0) else NAN
+    ev = mcap + deuda_neta if not math.isnan(deuda_neta) else NAN
+    ev_ebitda = _div(ev, ebitda) if (not math.isnan(ebitda) and ebitda > 0) else NAN
+    fcf_yield = _div(fcf, mcap)
+    p_b = _div(mcap, patrimonio) if patrimonio > 0 else NAN
+
+    margen_dcf = NAN
+    if not financiera and "fcf" in ap:
+        ult = ap["fcf"].dropna().tail(3)
+        fcf0 = float(ult.median()) if len(ult) else NAN
+        bases = [x for x in (crec_fcf, crec_ing) if not math.isnan(x)]
+        g = float(np.mean(bases)) if bases else d["crecimiento_por_defecto"]
+        g = min(max(g, 0.0), d["crecimiento_max"])
+        vi = dcf_por_accion(fcf0, g, d["tasa_descuento"], d["crecimiento_terminal"],
+                            d["anios"], deuda_neta, acciones)
+        margen_dcf = _div(vi, precio) - 1 if not math.isnan(_div(vi, precio)) else NAN
+
+    # consenso de analistas (los precios objetivo vienen en la misma unidad que el precio)
+    objetivo = _f(info.get("targetMeanPrice")) / divisor_precio
+    upside = _div(objetivo, precio) - 1 if not math.isnan(_div(objetivo, precio)) else NAN
+
+    return {
+        "precio": precio, "cap_mercado": mcap,
+        "roic": roic * 100 if not math.isnan(roic) else NAN,
+        "roe": roe * 100 if not math.isnan(roe) else NAN,
+        "margen_ebitda": _div(ebitda, u.get("ingresos")) * 100,
+        "margen_neto": _div(ni, u.get("ingresos")) * 100,
+        "crec_ingresos": crec_ing * 100, "crec_bpa": crec_bpa * 100, "crec_fcf": crec_fcf * 100,
+        "deuda_neta_ebitda": dn_ebitda, "cobertura_intereses": cobertura,
+        "piotroski": piotroski(anual), "altman_z": altman_z(u, mcap),
+        "per": per, "ev_ebitda": ev_ebitda, "fcf_yield": fcf_yield * 100,
+        "margen_dcf": margen_dcf * 100 if not math.isnan(margen_dcf) else NAN,
+        "p_b": p_b, "p_b_fin": p_b if financiera else NAN,
+        "rec_media": _f(info.get("recommendationMean")),
+        "upside": upside * 100 if not math.isnan(upside) else NAN,
+        "n_analistas": _f(info.get("numberOfAnalystOpinions")),
+        "precio_objetivo": objetivo,
+        "rentab_dividendo": _f(info.get("dividendYield")),
+    }
