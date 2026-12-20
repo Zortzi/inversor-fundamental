@@ -75,13 +75,24 @@ def indice_europeo(nombre, url, sufijo, cols_ticker, cols_nombre):
 
 
 def _csv(ruta):
+    """Lee una lista de empresas (ticker,nombre,etiqueta). Tolera que falte la cabecera,
+    que haya líneas vacías o comentarios (#) y que falten columnas."""
+    vacio = pd.DataFrame(columns=["ticker", "nombre", "indice"])
     if not os.path.exists(ruta):
-        return pd.DataFrame(columns=["ticker", "nombre", "indice"])
-    df = pd.read_csv(ruta, comment="#")
-    df.columns = [c.strip().lower() for c in df.columns]
-    if "indice" not in df:
-        df["indice"] = os.path.basename(ruta)
-    return df[["ticker", "nombre", "indice"]]
+        return vacio
+    filas = []
+    with open(ruta, encoding="utf-8-sig") as f:
+        for linea in f:
+            linea = linea.strip()
+            if not linea or linea.startswith("#"):
+                continue
+            c = [x.strip().strip('"') for x in linea.split(",")]
+            if c[0].lower() == "ticker":  # línea de cabecera
+                continue
+            filas.append({"ticker": c[0],
+                          "nombre": c[1] if len(c) > 1 and c[1] else c[0],
+                          "indice": ", ".join(x for x in c[2:] if x) or os.path.basename(ruta)})
+    return pd.DataFrame(filas, columns=["ticker", "nombre", "indice"]) if filas else vacio
 
 
 def construir(cfg, raiz="."):
