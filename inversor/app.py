@@ -66,11 +66,26 @@ cap_min = sb.number_input("Capitalización mínima (M€)", 0, 5_000_000, 0, 100
 analistas_min = sb.slider("Mínimo de analistas", 0, 40, 0)
 cob_min = sb.slider("Cobertura mínima de datos (%)", 0, 100, 50, 10)
 ocultar_antiguos = sb.checkbox("Ocultar empresas con datos antiguos", value=False)
+sb.header("Mis empresas")
+solo_mias = sb.checkbox("⭐ Mostrar solo mis empresas", value=False)
+sb.caption("Se añaden en el archivo universo_extra.csv del repositorio.")
 
 # ---------------------------------------------------------------- puntuación
 d = df.copy()
 d["total"] = puntuacion_total(d, pesos)
 d["clasificacion"] = clasificar(d["total"], CFG["tramos"])
+d["puesto"] = d["total"].rank(ascending=False, method="min")  # puesto en el ranking general
+d["mia"] = np.where(d["indice"].astype(str).str.contains("Mis empresas", na=False), "⭐", "")
+
+
+def mis_tickers():
+    """Tickers escritos en universo_extra.csv (para avisar de los que no tienen datos)."""
+    try:
+        e = pd.read_csv(os.path.join(RAIZ, "universo_extra.csv"), comment="#")
+        e.columns = [c.strip().lower() for c in e.columns]
+        return [str(t).strip() for t in e["ticker"].dropna()]
+    except Exception:  # noqa: BLE001
+        return []
 
 m = d["region"].isin(regiones)
 if paises:
@@ -87,6 +102,8 @@ m &= d["n_analistas"].fillna(0) >= analistas_min
 m &= d["cobertura"].fillna(0) >= cob_min
 if ocultar_antiguos and "datos_antiguos" in d:
     m &= ~d["datos_antiguos"].astype(bool)
+if solo_mias:
+    m &= d["mia"] == "⭐"
 v = d[m].sort_values("total", ascending=False, na_position="last").reset_index(drop=True)
 v.insert(0, "#", v.index + 1)
 
@@ -100,8 +117,17 @@ with tab1:
     c3.metric("Nota media", f"{v['total'].mean():.1f}" if v["total"].notna().any() else "—")
     c4.metric("Sobresaliente + Calidad", int(v["clasificacion"].isin(["Sobresaliente", "Calidad"]).sum()))
 
+    if solo_mias:
+        pendientes = [t for t in mis_tickers() if t not in set(d["ticker"])]
+        if not (d["mia"] == "⭐").any():
+            st.info("Todavía no hay datos de tus empresas. Añádelas a `universo_extra.csv` y lanza la actualización "
+                    "(Actions → Actualizar datos → Run workflow).")
+        elif pendientes:
+            st.warning("Sin datos todavía (añadidas hace poco o con el ticker incorrecto): "
+                       + ", ".join(pendientes) + ". Mira `data/errores.txt` en GitHub.")
+
     cols = {
-        "#": "#", "ticker": "Ticker", "nombre": "Empresa", "pais": "País", "sector_es": "Sector",
+        "#": "#", "mia": "⭐", "puesto": "Puesto general", "ticker": "Ticker", "nombre": "Empresa", "pais": "País", "sector_es": "Sector",
         "total": "Nota", "clasificacion": "Clasificación",
         "s_calidad": "Calidad", "s_crecimiento": "Crecim.", "s_solidez": "Solidez",
         "s_valoracion": "Valoración", "s_consenso": "Consenso",
@@ -113,6 +139,7 @@ with tab1:
     st.dataframe(
         tabla, hide_index=True, width="stretch", height=620,
         column_config={
+            "Puesto general": st.column_config.NumberColumn(format="%.0f"),
             "Nota": st.column_config.ProgressColumn("Nota", min_value=0, max_value=100, format="%.1f"),
             "Calidad": barra("Calidad"), "Crecim.": barra("Crecim."), "Solidez": barra("Solidez"),
             "Valoración": barra("Valoración"), "Consenso": barra("Consenso"),
