@@ -107,7 +107,8 @@ if solo_mias:
 v = d[m].sort_values("total", ascending=False, na_position="last").reset_index(drop=True)
 v.insert(0, "#", v.index + 1)
 
-tab1, tab2, tab3, tab4 = st.tabs(["🏆 Ranking", "📈 Gráficos", "🔎 Ficha de empresa", "ℹ️ Cómo funciona"])
+tab1, tab2, tab3, tab_cmp, tab4 = st.tabs(
+    ["🏆 Ranking", "📈 Gráficos", "🔎 Ficha de empresa", "⚖️ Comparar", "ℹ️ Cómo funciona"])
 
 # ---------------------------------------------------------------- ranking
 with tab1:
@@ -247,6 +248,86 @@ with tab3:
                                         "Potencial", "Nº de analistas", "Cobertura de datos"],
                                "Valor": [fmt(r["rec_media"]), fmt(r["precio_objetivo"]), fmt(r["upside"], " %"),
                                          fmt(r["n_analistas"]).replace(".0", ""), fmt(r["cobertura"], " %")]}).set_index("Dato"))
+
+# ---------------------------------------------------------------- comparar
+# (fila, columna, mejor = "alto"/"bajo"/None, unidad)
+FILAS_CMP = [
+    ("Nota total", "total", "alto", ""), ("Calidad y rentabilidad", "s_calidad", "alto", ""),
+    ("Crecimiento", "s_crecimiento", "alto", ""), ("Solidez financiera", "s_solidez", "alto", ""),
+    ("Valoración", "s_valoracion", "alto", ""), ("Consenso de analistas", "s_consenso", "alto", ""),
+    ("ROIC (%)", "roic", "alto", ""), ("ROE (%)", "roe", "alto", ""),
+    ("Margen EBITDA (%)", "margen_ebitda", "alto", ""), ("Margen neto (%)", "margen_neto", "alto", ""),
+    ("Crec. ingresos anual (%)", "crec_ingresos", "alto", ""), ("Crec. BPA anual (%)", "crec_bpa", "alto", ""),
+    ("Crec. FCF anual (%)", "crec_fcf", "alto", ""),
+    ("Deuda neta / EBITDA", "deuda_neta_ebitda", "bajo", ""), ("Cobertura de intereses", "cobertura_intereses", "alto", ""),
+    ("Piotroski (0-9)", "piotroski", "alto", ""), ("Altman Z", "altman_z", "alto", ""),
+    ("PER", "per", "bajo", ""), ("EV/EBITDA", "ev_ebitda", "bajo", ""),
+    ("Rentab. FCF (%)", "fcf_yield", "alto", ""), ("Margen seguridad DCF (%)", "margen_dcf", "alto", ""),
+    ("Potencial al objetivo (%)", "upside", "alto", ""), ("Recomendación (1 comprar - 5 vender)", "rec_media", "bajo", ""),
+    ("Nº de analistas", "n_analistas", None, ""), ("Capitalización (M€)", "cap_mercado_eur_m", None, ""),
+    ("Datos disponibles (%)", "cobertura", None, ""),
+]
+
+with tab_cmp:
+    st.caption("Compara hasta 6 empresas lado a lado. En verde, la mejor de cada fila. Aquí se pueden elegir "
+               "todas las empresas, aunque estén fuera de los filtros de la barra lateral.")
+    todas = d.sort_values("total", ascending=False, na_position="last")
+    etq = (todas["nombre"].astype(str) + " (" + todas["ticker"].astype(str) + ")").tolist()
+    mapa = dict(zip(etq, todas.index))
+    mias = todas[todas["mia"] == "⭐"]
+    inicial = ((mias if len(mias) >= 2 else todas).head(3))
+    inicial = (inicial["nombre"].astype(str) + " (" + inicial["ticker"].astype(str) + ")").tolist()
+    elegidas = st.multiselect("Empresas a comparar", etq, default=inicial, max_selections=6)
+    if len(elegidas) < 2:
+        st.info("Elige al menos dos empresas.")
+    else:
+        sel = todas.loc[[mapa[e] for e in elegidas]]
+        nombres = sel["nombre"].astype(str).tolist()
+        if len(set(nombres)) < len(nombres):
+            nombres = sel["ticker"].astype(str).tolist()
+        datos = pd.DataFrame({n: [r.get(col, np.nan) for _, col, _, _ in FILAS_CMP]
+                              for n, (_, r) in zip(nombres, sel.iterrows())},
+                             index=[f[0] for f in FILAS_CMP]).astype(float)
+        sentido = {f[0]: f[2] for f in FILAS_CMP}
+
+        def resalta(fila):
+            s = sentido[fila.name]
+            if s is None or fila.notna().sum() < 2:
+                return [""] * len(fila)
+            mejor = fila.max() if s == "alto" else fila.min()
+            return ["background-color: #c8e6c9; color: #1b5e20; font-weight: 600" if x == mejor else ""
+                    for x in fila]
+
+        cab = pd.DataFrame({n: [f"{r['pais']} · {r['sector_es']}", r["clasificacion"]]
+                            for n, (_, r) in zip(nombres, sel.iterrows())}, index=["País · sector", "Clasificación"])
+        st.dataframe(cab, width="stretch")
+        st.dataframe(datos.style.apply(resalta, axis=1).format(lambda x: "—" if pd.isna(x) else f"{x:,.1f}"),
+                     width="stretch", height=min(60 + 35 * len(datos), 950))
+        st.caption("Para «Deuda neta / EBITDA», PER, EV/EBITDA y recomendación gana el valor más bajo; en el resto, "
+                   "el más alto. Un guion (—) significa dato no disponible o no aplicable (por ejemplo, ratios "
+                   "industriales en bancos).")
+
+        g1, g2 = st.columns(2)
+        radar = go.Figure()
+        ejes = [NOMBRES_BLOQUE[b] for b in BLOQUES]
+        for n, (_, r) in zip(nombres, sel.iterrows()):
+            vals = [0 if pd.isna(r.get("s_" + b)) else float(r.get("s_" + b)) for b in BLOQUES]
+            radar.add_trace(go.Scatterpolar(r=vals + vals[:1], theta=ejes + ejes[:1], name=n, fill="toself", opacity=.45))
+        radar.update_layout(polar={"radialaxis": {"range": [0, 100]}}, title="Perfil por bloques (0-100)", height=430)
+        g1.plotly_chart(radar, width="stretch")
+        g1.caption("Un bloque sin datos se dibuja en 0.")
+
+        hs = []
+        for t, n in zip(sel["ticker"], nombres):
+            h = hist[hist["ticker"] == t].sort_values("anio")
+            if len(h) and "ingresos" in h and h["ingresos"].iloc[0] > 0:
+                hs.append(pd.DataFrame({"Año": h["anio"].astype(str), "Ingresos (base 100)": h["ingresos"] / h["ingresos"].iloc[0] * 100,
+                                        "Empresa": n}))
+        if hs:
+            fig = px.line(pd.concat(hs), x="Año", y="Ingresos (base 100)", color="Empresa", markers=True,
+                          title="Evolución de ingresos (primer año = 100)")
+            fig.update_layout(height=430)
+            g2.plotly_chart(fig, width="stretch")
 
 # ---------------------------------------------------------------- explicación
 with tab4:
