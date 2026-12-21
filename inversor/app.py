@@ -233,20 +233,27 @@ with tab3:
         k1, k2, k3 = st.columns(3)
         k1.markdown("**Calidad y crecimiento**")
         k1.table(pd.DataFrame({"Ratio": ["ROIC", "ROE", "Margen EBITDA", "Margen neto", "Crec. ingresos (anual)",
-                                         "Crec. BPA (anual)", "Crec. FCF (anual)"],
+                                         "Crec. BPA (anual)", "Crec. FCF (anual)", "Conversión de caja (FCF/BN)",
+                                         "Accruals (% activos)"],
                                "Valor": [fmt(r["roic"], " %"), fmt(r["roe"], " %"), fmt(r["margen_ebitda"], " %"),
                                          fmt(r["margen_neto"], " %"), fmt(r["crec_ingresos"], " %"),
-                                         fmt(r["crec_bpa"], " %"), fmt(r["crec_fcf"], " %")]}).set_index("Ratio"))
+                                         fmt(r["crec_bpa"], " %"), fmt(r["crec_fcf"], " %"),
+                                         fmt(r.get("conv_caja"), " %"), fmt(r.get("accruals"), " %")]}).set_index("Ratio"))
         k2.markdown("**Solidez y valoración**")
         k2.table(pd.DataFrame({"Ratio": ["Deuda neta / EBITDA", "Cobertura de intereses", "Piotroski (0-9)", "Altman Z",
-                                         "PER", "EV/EBITDA", "Rentab. FCF", "Margen seguridad DCF"],
+                                         "Dilución anual de acciones", "PER", "EV/EBITDA", "Rentab. FCF",
+                                         "Margen seguridad DCF", "Rentab. accionista (div.+recompras)"],
                                "Valor": [fmt(r["deuda_neta_ebitda"]), fmt(r["cobertura_intereses"]),
-                                         fmt(r["piotroski"]), fmt(r["altman_z"]), fmt(r["per"]), fmt(r["ev_ebitda"]),
-                                         fmt(r["fcf_yield"], " %"), fmt(r["margen_dcf"], " %")]}).set_index("Ratio"))
+                                         fmt(r["piotroski"]), fmt(r["altman_z"]), fmt(r.get("dilucion"), " %"),
+                                         fmt(r["per"]), fmt(r["ev_ebitda"]), fmt(r["fcf_yield"], " %"),
+                                         fmt(r["margen_dcf"], " %"), fmt(r.get("rent_accionista"), " %")]}).set_index("Ratio"))
         k3.markdown("**Consenso de analistas**")
         k3.table(pd.DataFrame({"Dato": ["Recomendación media (1 comprar - 5 vender)", "Precio objetivo medio",
-                                        "Potencial", "Nº de analistas", "Cobertura de datos"],
+                                        "Potencial", "Revisión de BPA estimado (90 días)",
+                                        "Balance de revisiones al alza (30 días)", "Nº de analistas",
+                                        "Cobertura de datos"],
                                "Valor": [fmt(r["rec_media"]), fmt(r["precio_objetivo"]), fmt(r["upside"], " %"),
+                                         fmt(r.get("rev_bpa"), " %"), fmt(r.get("rev_analistas"), " %"),
                                          fmt(r["n_analistas"]).replace(".0", ""), fmt(r["cobertura"], " %")]}).set_index("Dato"))
 
 # ---------------------------------------------------------------- comparar
@@ -259,11 +266,14 @@ FILAS_CMP = [
     ("Margen EBITDA (%)", "margen_ebitda", "alto", ""), ("Margen neto (%)", "margen_neto", "alto", ""),
     ("Crec. ingresos anual (%)", "crec_ingresos", "alto", ""), ("Crec. BPA anual (%)", "crec_bpa", "alto", ""),
     ("Crec. FCF anual (%)", "crec_fcf", "alto", ""),
+    ("Conversión de caja FCF/BN (%)", "conv_caja", "alto", ""), ("Accruals (% activos)", "accruals", "bajo", ""),
     ("Deuda neta / EBITDA", "deuda_neta_ebitda", "bajo", ""), ("Cobertura de intereses", "cobertura_intereses", "alto", ""),
     ("Piotroski (0-9)", "piotroski", "alto", ""), ("Altman Z", "altman_z", "alto", ""),
+    ("Dilución anual de acciones (%)", "dilucion", "bajo", ""),
     ("PER", "per", "bajo", ""), ("EV/EBITDA", "ev_ebitda", "bajo", ""),
-    ("Rentab. FCF (%)", "fcf_yield", "alto", ""), ("Margen seguridad DCF (%)", "margen_dcf", "alto", ""),
-    ("Potencial al objetivo (%)", "upside", "alto", ""), ("Recomendación (1 comprar - 5 vender)", "rec_media", "bajo", ""),
+    ("Rentab. accionista (%)", "rent_accionista", "alto", ""), ("Rentab. FCF (%)", "fcf_yield", "alto", ""), ("Margen seguridad DCF (%)", "margen_dcf", "alto", ""),
+    ("Potencial al objetivo (%)", "upside", "alto", ""), ("Revisión BPA 90 días (%)", "rev_bpa", "alto", ""),
+    ("Balance de revisiones 30 días", "rev_analistas", "alto", ""), ("Recomendación (1 comprar - 5 vender)", "rec_media", "bajo", ""),
     ("Nº de analistas", "n_analistas", None, ""), ("Capitalización (M€)", "cap_mercado_eur_m", None, ""),
     ("Datos disponibles (%)", "cobertura", None, ""),
 ]
@@ -339,11 +349,11 @@ y la nota total es la media ponderada con los pesos de la barra lateral.
 
 | Bloque | Ratios |
 |---|---|
-| Calidad y rentabilidad | ROIC, ROE, margen EBITDA, margen neto |
+| Calidad y rentabilidad | ROIC, ROE, margen EBITDA, margen neto, **conversión de caja** (flujo de caja libre / beneficio neto, 3 años) y **accruals** (beneficio no respaldado por caja; cuanto menor, mejor) |
 | Crecimiento | Crecimiento anual compuesto de ingresos, beneficio por acción y flujo de caja libre (hasta 5 años) |
-| Solidez financiera | Deuda neta/EBITDA, cobertura de intereses, Piotroski F-score, Altman Z |
-| Valoración | PER, EV/EBITDA, rentabilidad por flujo de caja libre, margen de seguridad de un DCF sencillo (y precio/valor contable en financieras) |
-| Consenso de analistas | Recomendación media y potencial hasta el precio objetivo (solo si hay al menos {CFG['min_analistas']} analistas) |
+| Solidez financiera | Deuda neta/EBITDA, cobertura de intereses, Piotroski F-score, Altman Z y **dilución anual de acciones** (negativa = la empresa recompra) |
+| Valoración | PER, EV/EBITDA, rentabilidad por flujo de caja libre, margen de seguridad de un DCF sencillo (y precio/valor contable en financieras) y **rentabilidad para el accionista** (dividendos + recompras netas de emisiones, media de 3 años, sobre capitalización) |
+| Consenso de analistas | Recomendación media, potencial hasta el precio objetivo y **revisiones de estimaciones** (variación a 90 días del BPA previsto y balance de subidas/bajadas a 30 días); solo si hay al menos {CFG['min_analistas']} analistas |
 
 **Clasificación:** {", ".join(f"{n} (≥ {m})" for m, n in sorted(CFG['tramos'], key=lambda t: -t[0])[:-1])} y Alto riesgo.
 Como la nota es relativa al sector, la media ronda 50: superar 85 es excepcional.
