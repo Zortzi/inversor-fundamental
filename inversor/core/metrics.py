@@ -35,19 +35,24 @@ FILAS = {
     "cfo": ("cash", "Operating Cash Flow", "Cash Flow From Continuing Operating Activities"),
     "capex": ("cash", "Capital Expenditure"),
     "fcf": ("cash", "Free Cash Flow"),
+    "dividendos": ("cash", "Cash Dividends Paid", "Common Stock Dividend Paid"),
+    "recompras": ("cash", "Repurchase Of Capital Stock", "Common Stock Payments"),
+    "emisiones": ("cash", "Issuance Of Capital Stock", "Common Stock Issuance"),
+    # media de acciones del ejercicio (Yahoo la ajusta por splits, a diferencia del balance)
+    "acciones_dil": ("income", "Diluted Average Shares", "Basic Average Shares"),
 }
 
 COLUMNAS_METRICAS = [
     # calidad
-    "roic", "roe", "margen_ebitda", "margen_neto",
+    "roic", "roe", "margen_ebitda", "margen_neto", "conv_caja", "accruals",
     # crecimiento
     "crec_ingresos", "crec_bpa", "crec_fcf",
     # solidez
-    "deuda_neta_ebitda", "cobertura_intereses", "piotroski", "altman_z",
+    "deuda_neta_ebitda", "cobertura_intereses", "piotroski", "altman_z", "dilucion",
     # valoración
-    "per", "ev_ebitda", "fcf_yield", "margen_dcf", "p_b", "p_b_fin",
+    "per", "ev_ebitda", "fcf_yield", "margen_dcf", "p_b", "p_b_fin", "rent_accionista",
     # consenso
-    "rec_media", "upside", "n_analistas",
+    "rec_media", "upside", "n_analistas", "rev_bpa", "rev_analistas",
 ]
 
 
@@ -158,7 +163,9 @@ def piotroski(a):
         return None if math.isnan(x) or math.isnan(y) else x > y
 
     cfo, ni = _f(u.get("cfo")), _f(u.get("beneficio_neto"))
-    acc_u, acc_p = _f(u.get("acciones")), _f(p.get("acciones"))
+    acc_u, acc_p = _f(u.get("acciones_dil")), _f(p.get("acciones_dil"))
+    if math.isnan(acc_u) or math.isnan(acc_p):
+        acc_u, acc_p = _f(u.get("acciones")), _f(p.get("acciones"))
     pruebas = [
         pos(roa(u)),
         pos(cfo),
@@ -190,6 +197,33 @@ def altman_z(u, mcap):
     return NAN if any(math.isnan(x) for x in partes) else sum(partes)
 
 
+def revisiones(eps_trend, eps_revisions):
+    """Revisiones de estimaciones de BPA de los analistas (datos de Yahoo; NaN si no hay).
+
+    rev_bpa        variación % de la estimación de BPA del próximo ejercicio en los últimos 90 días
+    rev_analistas  (subidas - bajadas) / (subidas + bajadas) de los últimos 30 días, de -100 a 100
+    """
+    out = {"rev_bpa": NAN, "rev_analistas": NAN}
+    try:
+        for per in ("+1y", "0y"):
+            if eps_trend is not None and per in eps_trend.index:
+                fila = eps_trend.loc[per]
+                act, antes = _f(fila.get("current")), _f(fila.get("90daysAgo"))
+                if not math.isnan(act) and not math.isnan(antes) and antes != 0:
+                    out["rev_bpa"] = max(min((act - antes) / abs(antes) * 100, 100.0), -100.0)
+                    break
+        for per in ("+1y", "0y"):
+            if eps_revisions is not None and per in eps_revisions.index:
+                fila = eps_revisions.loc[per]
+                up, down = _f(fila.get("upLast30days")), _f(fila.get("downLast30days"))
+                if not math.isnan(up) and not math.isnan(down) and up + down > 0:
+                    out["rev_analistas"] = (up - down) / (up + down) * 100
+                    break
+    except Exception:  # noqa: BLE001  (Yahoo cambia el formato a menudo: nunca debe romper la descarga)
+        pass
+    return out
+
+
 def calcular(info, anual, fx_fp, cfg, divisor_precio=1.0):
     """Devuelve un dict con todas las métricas de una empresa.
 
@@ -202,7 +236,7 @@ def calcular(info, anual, fx_fp, cfg, divisor_precio=1.0):
     fx = _f(fx_fp)
     if math.isnan(fx):
         fx = NAN
-    monetarias = [c for c in anual.columns if c != "acciones"]
+    monetarias = [c for c in anual.columns if c not in ("acciones", "acciones_dil")]
     ap = anual.copy()
     ap[monetarias] = ap[monetarias] * fx
     u = ap.iloc[-1]
@@ -250,6 +284,35 @@ def calcular(info, anual, fx_fp, cfg, divisor_precio=1.0):
     crec_bpa = cagr(serie_bpa)
     crec_fcf = cagr(ap["fcf"]) if "fcf" in ap else NAN
 
+    # calidad de los beneficios: caja generada por cada euro de beneficio (3 años) y accruals
+    conv_caja = NAN
+    if "fcf" in ap and "beneficio_neto" in ap:
+        t3 = ap[["fcf", "beneficio_neto"]].dropna().tail(3)
+        if len(t3) >= 2 and t3["beneficio_neto"].sum() > 0:
+            conv_caja = min(max(t3["fcf"].sum() / t3["beneficio_neto"].sum() * 100, -100.0), 300.0)
+    accruals = NAN
+    if "cfo" in ap and "activos" in ap:
+        accruals = _div(ni - _f(u.get("cfo")), ap["activos"].dropna().tail(2).mean()) * 100
+
+    # dilución anual de acciones (negativa = la empresa recompra)
+    dilucion = NAN
+    if "acciones_dil" in anual:
+        sh = anual["acciones_dil"].dropna()
+        if len(sh) >= 2 and sh.iloc[0] > 0 and sh.iloc[-1] > 0:
+            dilucion = ((sh.iloc[-1] / sh.iloc[0]) ** (1 / (len(sh) - 1)) - 1) * 100
+
+    # rentabilidad para el accionista: dividendos + recompras netas de emisiones (media 3 años) / capitalización
+    rent_accionista = NAN
+    if ("dividendos" in ap or "recompras" in ap) and not math.isnan(mcap) and mcap > 0:
+        cols_ret = [c for c in ("dividendos", "recompras", "emisiones") if c in ap]
+        r3 = ap[cols_ret].tail(3)
+        r3 = r3.dropna(how="all", subset=[c for c in ("dividendos", "recompras") if c in r3])
+        if len(r3):
+            div = r3["dividendos"].abs().fillna(0) if "dividendos" in r3 else 0
+            rec = r3["recompras"].abs().fillna(0) if "recompras" in r3 else 0
+            emi = r3["emisiones"].fillna(0) if "emisiones" in r3 else 0
+            rent_accionista = min(max(float((div + rec - emi).mean()) / mcap * 100, -50.0), 50.0)
+
     # valoración
     per = _div(mcap, ni) if (not math.isnan(ni) and ni > 0) else NAN
     ev = mcap + deuda_neta if not math.isnan(deuda_neta) else NAN
@@ -278,6 +341,8 @@ def calcular(info, anual, fx_fp, cfg, divisor_precio=1.0):
         "roe": roe * 100 if not math.isnan(roe) else NAN,
         "margen_ebitda": _div(ebitda, u.get("ingresos")) * 100,
         "margen_neto": _div(ni, u.get("ingresos")) * 100,
+        "conv_caja": conv_caja, "accruals": accruals, "dilucion": dilucion,
+        "rent_accionista": rent_accionista, "rev_bpa": NAN, "rev_analistas": NAN,
         "crec_ingresos": crec_ing * 100, "crec_bpa": crec_bpa * 100, "crec_fcf": crec_fcf * 100,
         "deuda_neta_ebitda": dn_ebitda, "cobertura_intereses": cobertura,
         "piotroski": piotroski(anual), "altman_z": altman_z(u, mcap),
