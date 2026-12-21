@@ -5,7 +5,7 @@ import time
 
 import pandas as pd
 
-from core.metrics import _f, calcular, tabla_anual
+from core.metrics import _f, calcular, revisiones, tabla_anual
 
 log = logging.getLogger("fetch")
 
@@ -88,6 +88,10 @@ def descargar_empresa(simbolo, nombre, indice, divisas, cfg, factory=None):
         raise DatosInsuficientes(f"sin tipo de cambio {moneda_fin}/{moneda_precio}")
 
     m = calcular(info, anual, fx_fp, cfg, divisor)
+    try:
+        m.update(revisiones(t.eps_trend, t.eps_revisions))
+    except Exception as e:  # noqa: BLE001  (si Yahoo no da revisiones, se deja en blanco)
+        log.info("%s: sin revisiones de estimaciones (%s)", simbolo, e)
     fx_pe = divisas.tasa(moneda_precio, "EUR")
     fx_fe = divisas.tasa(moneda_fin, "EUR")
     ult = anual.iloc[-1]
