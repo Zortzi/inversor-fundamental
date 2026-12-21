@@ -4,13 +4,14 @@ import pandas as pd
 
 # bloque -> [(métrica, "alto" si más es mejor / "bajo" si menos es mejor)]
 BLOQUES = {
-    "calidad": [("roic", "alto"), ("roe", "alto"), ("margen_ebitda", "alto"), ("margen_neto", "alto")],
+    "calidad": [("roic", "alto"), ("roe", "alto"), ("margen_ebitda", "alto"), ("margen_neto", "alto"),
+                ("conv_caja", "alto"), ("accruals", "bajo")],
     "crecimiento": [("crec_ingresos", "alto"), ("crec_bpa", "alto"), ("crec_fcf", "alto")],
     "solidez": [("deuda_neta_ebitda", "bajo"), ("cobertura_intereses", "alto"),
-                ("piotroski", "alto"), ("altman_z", "alto")],
+                ("piotroski", "alto"), ("altman_z", "alto"), ("dilucion", "bajo")],
     "valoracion": [("per", "bajo"), ("ev_ebitda", "bajo"), ("fcf_yield", "alto"),
-                   ("margen_dcf", "alto"), ("p_b_fin", "bajo")],
-    "consenso": [("rec_media", "bajo"), ("upside", "alto")],
+                   ("margen_dcf", "alto"), ("p_b_fin", "bajo"), ("rent_accionista", "alto")],
+    "consenso": [("rec_media", "bajo"), ("upside", "alto"), ("rev_bpa", "alto"), ("rev_analistas", "alto")],
 }
 NOMBRES_BLOQUE = {
     "calidad": "Calidad y rentabilidad", "crecimiento": "Crecimiento",
@@ -19,7 +20,9 @@ NOMBRES_BLOQUE = {
 }
 # Para bancos y aseguradoras estos ratios no tienen sentido
 SOLO_NO_FINANCIERAS = {"roic", "ev_ebitda", "deuda_neta_ebitda", "cobertura_intereses",
-                       "altman_z", "piotroski", "fcf_yield", "margen_dcf", "margen_ebitda", "crec_fcf"}
+                       "altman_z", "piotroski", "fcf_yield", "margen_dcf", "margen_ebitda", "crec_fcf",
+                       "conv_caja", "accruals"}
+CONSENSO = ["rec_media", "upside", "rev_bpa", "rev_analistas"]
 SOLO_FINANCIERAS = {"p_b_fin"}
 SECTOR_FINANCIERO = "Financial Services"
 SIN_DATOS = "Sin datos suficientes"
@@ -49,13 +52,14 @@ def calcular_bloques(df, cfg):
     df = df.copy()
     df["sector"] = df["sector"].fillna("").replace("", "Sin sector")
     es_fin = df["sector"] == SECTOR_FINANCIERO
-    for c in ("p_b_fin",):
+    # columnas que pueden faltar en datos de ejecuciones antiguas
+    for c in [m for ms in BLOQUES.values() for m, _ in ms] + ["n_analistas"]:
         if c not in df:
             df[c] = np.nan
 
     base = df.copy()
     sin_consenso = base["n_analistas"].fillna(0) < cfg["min_analistas"]
-    base.loc[sin_consenso, ["rec_media", "upside"]] = np.nan
+    base.loc[sin_consenso, CONSENSO] = np.nan
 
     tot_disp = pd.Series(0, index=df.index, dtype=float)
     tot_aplic = pd.Series(0, index=df.index, dtype=float)
