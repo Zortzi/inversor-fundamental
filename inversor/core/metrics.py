@@ -45,12 +45,14 @@ FILAS = {
 COLUMNAS_METRICAS = [
     # calidad
     "roic", "roe", "margen_ebitda", "margen_neto", "conv_caja", "accruals",
+    # estabilidad
+    "fcf_positivo", "vol_margen",
     # crecimiento
     "crec_ingresos", "crec_bpa", "crec_fcf",
     # solidez
     "deuda_neta_ebitda", "cobertura_intereses", "piotroski", "altman_z", "dilucion",
     # valoración
-    "per", "ev_ebitda", "fcf_yield", "margen_dcf", "p_b", "p_b_fin", "rent_accionista",
+    "per", "ev_ebitda", "fcf_yield", "margen_dcf", "p_b", "p_b_fin", "rent_accionista", "earnings_yield",
     # consenso
     "rec_media", "upside", "n_analistas", "rev_bpa", "rev_analistas",
 ]
@@ -197,6 +199,33 @@ def altman_z(u, mcap):
     return NAN if any(math.isnan(x) for x in partes) else sum(partes)
 
 
+def momentum(info, cierres=None):
+    """Tendencia de precio (no entra en la nota fundamental; sirve de filtro frente a 'trampas de valor').
+
+    mom_12m      rentabilidad del último año (%), a partir del histórico de cierres
+    dist_sma200  distancia del precio a su media de 200 sesiones (%)
+    tendencia    Alcista (ambas positivas), Bajista (ambas negativas) o Mixta
+    """
+    out = {"mom_12m": NAN, "dist_sma200": NAN, "tendencia": ""}
+    try:
+        precio = _f(info.get("currentPrice") or info.get("regularMarketPrice") or info.get("previousClose"))
+        media = _f(info.get("twoHundredDayAverage"))
+        if cierres is not None:
+            c = pd.to_numeric(pd.Series(cierres), errors="coerce").dropna()
+            if len(c) >= 200 and c.iloc[0] > 0:
+                out["mom_12m"] = (c.iloc[-1] / c.iloc[0] - 1) * 100
+                media = float(c.tail(200).mean())
+                precio = float(c.iloc[-1])
+        if not math.isnan(precio) and not math.isnan(media) and media > 0:
+            out["dist_sma200"] = (precio / media - 1) * 100
+        m, d = out["mom_12m"], out["dist_sma200"]
+        if not math.isnan(m) and not math.isnan(d):
+            out["tendencia"] = "Alcista" if (m > 0 and d > 0) else "Bajista" if (m < 0 and d < 0) else "Mixta"
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def revisiones(eps_trend, eps_revisions):
     """Revisiones de estimaciones de BPA de los analistas (datos de Yahoo; NaN si no hay).
 
@@ -313,12 +342,27 @@ def calcular(info, anual, fx_fp, cfg, divisor_precio=1.0):
             emi = r3["emisiones"].fillna(0) if "emisiones" in r3 else 0
             rent_accionista = min(max(float((div + rec - emi).mean()) / mcap * 100, -50.0), 50.0)
 
+    # estabilidad: porcentaje de años con flujo de caja libre positivo y variabilidad del margen operativo
+    fcf_positivo = NAN
+    if "fcf" in anual:
+        fs = anual["fcf"].dropna()
+        if len(fs) >= 3:
+            fcf_positivo = float((fs > 0).mean() * 100)
+    vol_margen = NAN
+    if "ebit" in anual and "ingresos" in anual:
+        mo = (anual["ebit"] / anual["ingresos"]).replace([np.inf, -np.inf], np.nan).dropna() * 100
+        if len(mo) >= 3:
+            vol_margen = float(mo.std(ddof=0))
+
     # valoración
     per = _div(mcap, ni) if (not math.isnan(ni) and ni > 0) else NAN
     ev = mcap + deuda_neta if not math.isnan(deuda_neta) else NAN
     ev_ebitda = _div(ev, ebitda) if (not math.isnan(ebitda) and ebitda > 0) else NAN
     fcf_yield = _div(fcf, mcap)
     p_b = _div(mcap, patrimonio) if patrimonio > 0 else NAN
+    earnings_yield = _div(ebit, ev) * 100 if (not math.isnan(ev) and ev > 0) else NAN
+    if not math.isnan(earnings_yield):
+        earnings_yield = min(max(earnings_yield, -50.0), 100.0)
 
     margen_dcf = NAN
     if not financiera and "fcf" in ap:
@@ -342,6 +386,7 @@ def calcular(info, anual, fx_fp, cfg, divisor_precio=1.0):
         "margen_ebitda": _div(ebitda, u.get("ingresos")) * 100,
         "margen_neto": _div(ni, u.get("ingresos")) * 100,
         "conv_caja": conv_caja, "accruals": accruals, "dilucion": dilucion,
+        "fcf_positivo": fcf_positivo, "vol_margen": vol_margen, "earnings_yield": earnings_yield,
         "rent_accionista": rent_accionista, "rev_bpa": NAN, "rev_analistas": NAN,
         "crec_ingresos": crec_ing * 100, "crec_bpa": crec_bpa * 100, "crec_fcf": crec_fcf * 100,
         "deuda_neta_ebitda": dn_ebitda, "cobertura_intereses": cobertura,
