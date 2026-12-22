@@ -31,10 +31,19 @@ def cargar():
     if os.path.exists(ruta_meta):
         with open(ruta_meta, encoding="utf-8") as f:
             meta = json.load(f)
-    return df, hist, meta, not real
+    ruta_hn = os.path.join(d, pref + "notas_historial.csv")
+    hn = pd.read_csv(ruta_hn) if os.path.exists(ruta_hn) else pd.DataFrame(columns=["fecha", "ticker"])
+    return df, hist, meta, not real, hn
 
 
-df, hist, meta, es_demo = cargar()
+df, hist, meta, es_demo, hn = cargar()
+# columnas nuevas que pueden faltar en datos de ejecuciones antiguas
+for _c in ("fcf_positivo", "vol_margen", "earnings_yield", "formula_magica", "mom_12m", "dist_sma200"):
+    if _c not in df:
+        df[_c] = np.nan
+if "tendencia" not in df:
+    df["tendencia"] = ""
+df["tendencia"] = df["tendencia"].fillna("")
 
 st.title("📊 Análisis fundamental de empresas")
 if es_demo:
@@ -65,6 +74,8 @@ clases = sb.multiselect("Clasificación", [t[1] for t in CFG["tramos"]] + [SIN_D
 cap_min = sb.number_input("Capitalización mínima (M€)", 0, 5_000_000, 0, 1000)
 analistas_min = sb.slider("Mínimo de analistas", 0, 40, 0)
 cob_min = sb.slider("Cobertura mínima de datos (%)", 0, 100, 50, 10)
+tendencias = sb.multiselect("Tendencia del precio", ["Alcista", "Mixta", "Bajista"])
+sin_trampas = sb.checkbox("Ocultar posibles trampas de valor (⚠️)", value=False)
 ocultar_antiguos = sb.checkbox("Ocultar empresas con datos antiguos", value=False)
 sb.header("Mis empresas")
 solo_mias = sb.checkbox("⭐ Mostrar solo mis empresas", value=False)
@@ -76,6 +87,24 @@ d["total"] = puntuacion_total(d, pesos)
 d["clasificacion"] = clasificar(d["total"], CFG["tramos"])
 d["puesto"] = d["total"].rank(ascending=False, method="min")  # puesto en el ranking general
 d["mia"] = np.where(d["indice"].astype(str).str.contains("Mis empresas", na=False), "⭐", "")
+
+
+# nota anterior (penúltima actualización) recalculada con los pesos actuales, para ver cambios
+fechas_hn = sorted(hn["fecha"].unique()) if len(hn) else []
+d["nota_prev"], d["clas_prev"] = np.nan, ""
+if len(fechas_hn) >= 2:
+    _ant = hn[hn["fecha"] == fechas_hn[-2]].drop_duplicates("ticker").copy()
+    for _b in BLOQUES:
+        if "s_" + _b not in _ant:
+            _ant["s_" + _b] = np.nan
+    _ant["total"] = puntuacion_total(_ant, pesos)
+    _ant["clasificacion"] = clasificar(_ant["total"], CFG["tramos"])
+    _ant = _ant.set_index("ticker")
+    d["nota_prev"] = d["ticker"].map(_ant["total"])
+    d["clas_prev"] = d["ticker"].map(_ant["clasificacion"]).fillna("")
+d["cambio"] = (d["total"] - d["nota_prev"]).round(1)
+# "trampa de valor": parece barata pero el precio sigue en tendencia bajista
+d["trampa"] = np.where((d["s_valoracion"] >= 70) & (d["tendencia"] == "Bajista"), "⚠️", "")
 
 
 def mis_tickers():
@@ -104,8 +133,21 @@ if ocultar_antiguos and "datos_antiguos" in d:
     m &= ~d["datos_antiguos"].astype(bool)
 if solo_mias:
     m &= d["mia"] == "⭐"
+if tendencias:
+    m &= d["tendencia"].isin(tendencias)
+if sin_trampas:
+    m &= d["trampa"] != "⚠️"
 v = d[m].sort_values("total", ascending=False, na_position="last").reset_index(drop=True)
 v.insert(0, "#", v.index + 1)
+
+_f1 = lambda x: "—" if pd.isna(x) else f"{x:.1f}"  # noqa: E731
+_cambios = d[(d["mia"] == "⭐") & (d["clas_prev"] != "") & (d["clasificacion"] != d["clas_prev"])]
+if len(_cambios):
+    with st.expander(f"🔔 Cambios de clasificación en tus empresas desde la actualización del "
+                     f"{fechas_hn[-2]} ({len(_cambios)})", expanded=len(_cambios) <= 8):
+        for _, _r in _cambios.sort_values("cambio").iterrows():
+            st.write(f"**{_r['nombre']}** ({_r['ticker']}): {_r['clas_prev']} → **{_r['clasificacion']}**  ·  "
+                     f"nota {_f1(_r['nota_prev'])} → {_f1(_r['total'])}")
 
 tab1, tab2, tab3, tab_cmp, tab4 = st.tabs(
     ["🏆 Ranking", "📈 Gráficos", "🔎 Ficha de empresa", "⚖️ Comparar", "ℹ️ Cómo funciona"])
@@ -129,11 +171,12 @@ with tab1:
 
     cols = {
         "#": "#", "mia": "⭐", "puesto": "Puesto general", "ticker": "Ticker", "nombre": "Empresa", "pais": "País", "sector_es": "Sector",
-        "total": "Nota", "clasificacion": "Clasificación",
+        "total": "Nota", "cambio": "Cambio", "clasificacion": "Clasificación",
         "s_calidad": "Calidad", "s_crecimiento": "Crecim.", "s_solidez": "Solidez",
-        "s_valoracion": "Valoración", "s_consenso": "Consenso",
+        "s_valoracion": "Valoración", "s_consenso": "Consenso", "formula_magica": "Fórm. mágica",
         "cap_mercado_eur_m": "Cap. (M€)", "per": "PER", "ev_ebitda": "EV/EBITDA", "roic": "ROIC %",
-        "upside": "Potencial analistas %", "n_analistas": "Nº analistas", "cobertura": "Datos %",
+        "upside": "Potencial analistas %", "n_analistas": "Nº analistas",
+        "tendencia": "Tendencia", "trampa": "⚠️", "cobertura": "Datos %",
     }
     tabla = v[[c for c in cols if c in v]].rename(columns=cols)
     barra = lambda t: st.column_config.ProgressColumn(t, min_value=0, max_value=100, format="%.0f")  # noqa: E731
@@ -143,7 +186,8 @@ with tab1:
             "Puesto general": st.column_config.NumberColumn(format="%.0f"),
             "Nota": st.column_config.ProgressColumn("Nota", min_value=0, max_value=100, format="%.1f"),
             "Calidad": barra("Calidad"), "Crecim.": barra("Crecim."), "Solidez": barra("Solidez"),
-            "Valoración": barra("Valoración"), "Consenso": barra("Consenso"),
+            "Valoración": barra("Valoración"), "Consenso": barra("Consenso"), "Fórm. mágica": barra("Fórm. mágica"),
+            "Cambio": st.column_config.NumberColumn(format="%+.1f", help="Variación de la nota desde la actualización anterior"),
             "Cap. (M€)": st.column_config.NumberColumn(format="%,.0f"),
             "PER": st.column_config.NumberColumn(format="%.1f"),
             "EV/EBITDA": st.column_config.NumberColumn(format="%.1f"),
@@ -153,7 +197,9 @@ with tab1:
             "Datos %": st.column_config.NumberColumn(format="%.0f"),
         })
     st.caption("Pincha en el título de cualquier columna para reordenar. Las barras de bloque van de 0 (peor "
-               "del sector) a 100 (mejor del sector). Un hueco significa dato no disponible, no un cero.")
+               "del sector) a 100 (mejor del sector). Un hueco significa dato no disponible, no un cero. "
+               "«Cambio» compara con la actualización anterior. ⚠️ = valoración muy atractiva pero precio en "
+               "tendencia bajista (posible trampa de valor). «Fórm. mágica» premia empresas buenas y baratas a la vez.")
     st.download_button("⬇️ Descargar esta tabla (CSV)", v.to_csv(index=False).encode("utf-8"),
                        "ranking_filtrado.csv", "text/csv")
 
@@ -210,6 +256,13 @@ with tab3:
                  "—" if pd.isna(r["upside"]) else f"{r['upside']:+.1f} %",
                  None if pd.isna(r["n_analistas"]) else f"{int(r['n_analistas'])} analistas", delta_color="off")
 
+        a2, b2, c2_, e2 = st.columns(4)
+        a2.metric("Fórmula mágica (0-100)", _f1(r.get("formula_magica")))
+        b2.metric("Rentabilidad 12 meses", "—" if pd.isna(r.get("mom_12m")) else f"{r['mom_12m']:+.1f} %")
+        c2_.metric("Distancia a media 200 sesiones", "—" if pd.isna(r.get("dist_sma200")) else f"{r['dist_sma200']:+.1f} %")
+        e2.metric("Tendencia", r.get("tendencia") or "—",
+                  "⚠️ posible trampa de valor" if r.get("trampa") == "⚠️" else None, delta_color="off")
+
         izq, der = st.columns([1, 1])
         bl = pd.DataFrame({"Bloque": [NOMBRES_BLOQUE[b] for b in BLOQUES],
                            "Nota": [r.get("s_" + b, np.nan) for b in BLOQUES]})
@@ -234,19 +287,23 @@ with tab3:
         k1.markdown("**Calidad y crecimiento**")
         k1.table(pd.DataFrame({"Ratio": ["ROIC", "ROE", "Margen EBITDA", "Margen neto", "Crec. ingresos (anual)",
                                          "Crec. BPA (anual)", "Crec. FCF (anual)", "Conversión de caja (FCF/BN)",
-                                         "Accruals (% activos)"],
+                                         "Accruals (% activos)", "Años con FCF positivo",
+                                         "Variabilidad del margen operativo (p.p.)"],
                                "Valor": [fmt(r["roic"], " %"), fmt(r["roe"], " %"), fmt(r["margen_ebitda"], " %"),
                                          fmt(r["margen_neto"], " %"), fmt(r["crec_ingresos"], " %"),
                                          fmt(r["crec_bpa"], " %"), fmt(r["crec_fcf"], " %"),
-                                         fmt(r.get("conv_caja"), " %"), fmt(r.get("accruals"), " %")]}).set_index("Ratio"))
+                                         fmt(r.get("conv_caja"), " %"), fmt(r.get("accruals"), " %"),
+                                         fmt(r.get("fcf_positivo"), " %"), fmt(r.get("vol_margen"))]}).set_index("Ratio"))
         k2.markdown("**Solidez y valoración**")
         k2.table(pd.DataFrame({"Ratio": ["Deuda neta / EBITDA", "Cobertura de intereses", "Piotroski (0-9)", "Altman Z",
                                          "Dilución anual de acciones", "PER", "EV/EBITDA", "Rentab. FCF",
-                                         "Margen seguridad DCF", "Rentab. accionista (div.+recompras)"],
+                                         "Margen seguridad DCF", "Rentab. accionista (div.+recompras)",
+                                         "Earnings yield (EBIT/EV)"],
                                "Valor": [fmt(r["deuda_neta_ebitda"]), fmt(r["cobertura_intereses"]),
                                          fmt(r["piotroski"]), fmt(r["altman_z"]), fmt(r.get("dilucion"), " %"),
                                          fmt(r["per"]), fmt(r["ev_ebitda"]), fmt(r["fcf_yield"], " %"),
-                                         fmt(r["margen_dcf"], " %"), fmt(r.get("rent_accionista"), " %")]}).set_index("Ratio"))
+                                         fmt(r["margen_dcf"], " %"), fmt(r.get("rent_accionista"), " %"),
+                                         fmt(r.get("earnings_yield"), " %")]}).set_index("Ratio"))
         k3.markdown("**Consenso de analistas**")
         k3.table(pd.DataFrame({"Dato": ["Recomendación media (1 comprar - 5 vender)", "Precio objetivo medio",
                                         "Potencial", "Revisión de BPA estimado (90 días)",
@@ -255,6 +312,20 @@ with tab3:
                                "Valor": [fmt(r["rec_media"]), fmt(r["precio_objetivo"]), fmt(r["upside"], " %"),
                                          fmt(r.get("rev_bpa"), " %"), fmt(r.get("rev_analistas"), " %"),
                                          fmt(r["n_analistas"]).replace(".0", ""), fmt(r["cobertura"], " %")]}).set_index("Dato"))
+
+        # evolución de la nota de esta empresa (con los pesos actuales)
+        hh = hn[hn["ticker"] == r["ticker"]].copy() if len(hn) else pd.DataFrame()
+        if len(hh) >= 2:
+            for _b in BLOQUES:
+                if "s_" + _b not in hh:
+                    hh["s_" + _b] = np.nan
+            hh["Nota"] = puntuacion_total(hh, pesos)
+            fig = px.line(hh.sort_values("fecha"), x="fecha", y="Nota", markers=True,
+                          title="Evolución de la nota (con los pesos actuales)")
+            fig.update_layout(height=320, yaxis_range=[0, 100], xaxis_title="")
+            st.plotly_chart(fig, width="stretch")
+        else:
+            st.caption("📈 La evolución de la nota aparecerá cuando haya al menos dos actualizaciones guardadas.")
 
 # ---------------------------------------------------------------- comparar
 # (fila, columna, mejor = "alto"/"bajo"/None, unidad)
@@ -274,6 +345,10 @@ FILAS_CMP = [
     ("Rentab. accionista (%)", "rent_accionista", "alto", ""), ("Rentab. FCF (%)", "fcf_yield", "alto", ""), ("Margen seguridad DCF (%)", "margen_dcf", "alto", ""),
     ("Potencial al objetivo (%)", "upside", "alto", ""), ("Revisión BPA 90 días (%)", "rev_bpa", "alto", ""),
     ("Balance de revisiones 30 días", "rev_analistas", "alto", ""), ("Recomendación (1 comprar - 5 vender)", "rec_media", "bajo", ""),
+    ("Años con FCF positivo (%)", "fcf_positivo", "alto", ""),
+    ("Variabilidad margen operativo (p.p.)", "vol_margen", "bajo", ""),
+    ("Earnings yield (%)", "earnings_yield", "alto", ""), ("Fórmula mágica (0-100)", "formula_magica", "alto", ""),
+    ("Rentabilidad 12 meses (%)", "mom_12m", None, ""), ("Distancia a media 200 sesiones (%)", "dist_sma200", None, ""),
     ("Nº de analistas", "n_analistas", None, ""), ("Capitalización (M€)", "cap_mercado_eur_m", None, ""),
     ("Datos disponibles (%)", "cobertura", None, ""),
 ]
@@ -351,12 +426,17 @@ y la nota total es la media ponderada con los pesos de la barra lateral.
 |---|---|
 | Calidad y rentabilidad | ROIC, ROE, margen EBITDA, margen neto, **conversión de caja** (flujo de caja libre / beneficio neto, 3 años) y **accruals** (beneficio no respaldado por caja; cuanto menor, mejor) |
 | Crecimiento | Crecimiento anual compuesto de ingresos, beneficio por acción y flujo de caja libre (hasta 5 años) |
-| Solidez financiera | Deuda neta/EBITDA, cobertura de intereses, Piotroski F-score, Altman Z y **dilución anual de acciones** (negativa = la empresa recompra) |
-| Valoración | PER, EV/EBITDA, rentabilidad por flujo de caja libre, margen de seguridad de un DCF sencillo (y precio/valor contable en financieras) y **rentabilidad para el accionista** (dividendos + recompras netas de emisiones, media de 3 años, sobre capitalización) |
+| Solidez financiera | Deuda neta/EBITDA, cobertura de intereses, Piotroski F-score, Altman Z, **dilución anual de acciones** (negativa = la empresa recompra) y **estabilidad** (porcentaje de años con flujo de caja libre positivo y variabilidad del margen operativo) |
+| Valoración | PER, EV/EBITDA, rentabilidad por flujo de caja libre, margen de seguridad de un DCF sencillo (y precio/valor contable en financieras) y **rentabilidad para el accionista** (dividendos + recompras netas de emisiones, media de 3 años, sobre capitalización) y **earnings yield** (EBIT / valor de empresa) |
 | Consenso de analistas | Recomendación media, potencial hasta el precio objetivo y **revisiones de estimaciones** (variación a 90 días del BPA previsto y balance de subidas/bajadas a 30 días); solo si hay al menos {CFG['min_analistas']} analistas |
 
 **Clasificación:** {", ".join(f"{n} (≥ {m})" for m, n in sorted(CFG['tramos'], key=lambda t: -t[0])[:-1])} y Alto riesgo.
 Como la nota es relativa al sector, la media ronda 50: superar 85 es excepcional.
+
+**Otros indicadores que no entran en la nota**
+- **Fórmula mágica (0-100):** media de los percentiles de ROIC y earnings yield sobre todo el universo (excluye financieras). Premia empresas buenas y baratas a la vez.
+- **Tendencia del precio:** *Alcista* (rentabilidad a 12 meses y precio sobre su media de 200 sesiones, ambas positivas), *Bajista* (ambas negativas) o *Mixta*. El aviso ⚠️ señala empresas con valoración muy atractiva (bloque ≥ 70) cuyo precio sigue en tendencia bajista: pueden ser «trampas de valor».
+- **Cambio de nota y alertas:** cada actualización guarda la nota de todas las empresas. El dashboard muestra el cambio frente a la actualización anterior y avisa si una de **tus** empresas (⭐) ha cambiado de clasificación.
 
 **Reglas importantes**
 - Un dato que falta **no cuenta como cero**: el bloque (o la nota) se calcula con lo disponible y se indica el
