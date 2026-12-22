@@ -5,7 +5,7 @@ import time
 
 import pandas as pd
 
-from core.metrics import _f, calcular, revisiones, tabla_anual
+from core.metrics import _f, calcular, momentum, revisiones, tabla_anual
 
 log = logging.getLogger("fetch")
 
@@ -88,6 +88,11 @@ def descargar_empresa(simbolo, nombre, indice, divisas, cfg, factory=None):
         raise DatosInsuficientes(f"sin tipo de cambio {moneda_fin}/{moneda_precio}")
 
     m = calcular(info, anual, fx_fp, cfg, divisor)
+    try:
+        cierres = t.history(period="1y")["Close"]
+    except Exception:  # noqa: BLE001
+        cierres = None
+    m.update(momentum(info, cierres))
     try:
         m.update(revisiones(t.eps_trend, t.eps_revisions))
     except Exception as e:  # noqa: BLE001  (si Yahoo no da revisiones, se deja en blanco)
