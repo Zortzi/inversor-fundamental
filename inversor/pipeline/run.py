@@ -25,6 +25,22 @@ def cargar_config(ruta=None):
         return json.load(f)
 
 
+def guardar_historial(final, salida, fecha=None):
+    """Añade la foto de hoy a notas_historial.csv (una fila por empresa y fecha)."""
+    fecha = fecha or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    ruta = os.path.join(salida, "notas_historial.csv")
+    cols = ["ticker", "nombre", "total", "clasificacion", "cobertura"] + [c for c in final if c.startswith("s_")]
+    nuevo = final[cols].copy()
+    nuevo[[c for c in cols if c == "total" or c.startswith("s_")]] = \
+        nuevo[[c for c in cols if c == "total" or c.startswith("s_")]].round(1)
+    nuevo.insert(0, "fecha", fecha)
+    if os.path.exists(ruta):
+        ant = pd.read_csv(ruta)
+        nuevo = pd.concat([ant[ant["fecha"] != fecha], nuevo], ignore_index=True)
+    nuevo.to_csv(ruta, index=False)
+    return nuevo
+
+
 def ejecutar(uni, cfg, salida, factory=None, divisas=None, max_empresas=None, progreso=print):
     """Descarga, puntúa y guarda. Devuelve el DataFrame final."""
     os.makedirs(salida, exist_ok=True)
@@ -54,6 +70,7 @@ def ejecutar(uni, cfg, salida, factory=None, divisas=None, max_empresas=None, pr
     final = final.sort_values("total", ascending=False, na_position="last").reset_index(drop=True)
     final.to_csv(ruta_latest, index=False)
     hist.to_csv(ruta_hist, index=False)
+    guardar_historial(final, salida)
     with pd.ExcelWriter(os.path.join(salida, "ranking.xlsx")) as xw:
         final.to_excel(xw, sheet_name="Ranking", index=False)
         hist.to_excel(xw, sheet_name="Historico", index=False)
