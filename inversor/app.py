@@ -38,7 +38,7 @@ def cargar():
 
 df, hist, meta, es_demo, hn = cargar()
 # columnas nuevas que pueden faltar en datos de ejecuciones antiguas
-for _c in ("fcf_positivo", "vol_margen", "earnings_yield", "formula_magica", "mom_12m", "dist_sma200"):
+for _c in ("fcf_positivo", "vol_margen", "earnings_yield", "formula_magica", "mom_12m", "dist_sma200", "rev_bpa"):
     if _c not in df:
         df[_c] = np.nan
 if "tendencia" not in df:
@@ -77,16 +77,32 @@ cob_min = sb.slider("Cobertura mínima de datos (%)", 0, 100, 50, 10)
 tendencias = sb.multiselect("Tendencia del precio", ["Alcista", "Mixta", "Bajista"])
 sin_trampas = sb.checkbox("Ocultar posibles trampas de valor (⚠️)", value=False)
 ocultar_antiguos = sb.checkbox("Ocultar empresas con datos antiguos", value=False)
-sb.header("Mis empresas")
-solo_mias = sb.checkbox("⭐ Mostrar solo mis empresas", value=False)
-sb.caption("Se añaden en el archivo universo_extra.csv del repositorio.")
+sb.header("⭐ Favoritas")
+_marcadas = df["indice"].astype(str).str.contains("Mis empresas", na=False)  # etiqueta de universo_extra.csv
+_etiq = (df["nombre"].astype(str) + " (" + df["ticker"].astype(str) + ")")
+_tick_a_etiq, _etiq_a_tick = dict(zip(df["ticker"], _etiq)), dict(zip(_etiq, df["ticker"]))
+_defecto_t = df.loc[_marcadas, "ticker"].tolist()
+_par = st.query_params.get("fav", None)
+_ini_t = [t for t in str(_par).split(",") if t] if _par is not None else _defecto_t
+sel_fav = sb.multiselect("Empresas en seguimiento", sorted(_etiq), key="favs",
+                         default=[_tick_a_etiq[t] for t in _ini_t if t in _tick_a_etiq])
+_fav_t = [_etiq_a_tick[e] for e in sel_fav]
+# la lista se guarda en el enlace de la página (añádelo a marcadores para conservarla)
+if set(_fav_t) == set(_defecto_t):
+    if "fav" in st.query_params:
+        del st.query_params["fav"]
+elif st.query_params.get("fav", None) != ",".join(_fav_t):
+    st.query_params["fav"] = ",".join(_fav_t)
+solo_mias = sb.checkbox("⭐ Mostrar solo mis favoritas", value=False)
+sb.caption("Las de `universo_extra.csv` con la etiqueta «Mis empresas» aparecen preseleccionadas. "
+           "Tu lista se guarda en el enlace de esta página: añádelo a marcadores.")
 
 # ---------------------------------------------------------------- puntuación
 d = df.copy()
 d["total"] = puntuacion_total(d, pesos)
 d["clasificacion"] = clasificar(d["total"], CFG["tramos"])
 d["puesto"] = d["total"].rank(ascending=False, method="min")  # puesto en el ranking general
-d["mia"] = np.where(d["indice"].astype(str).str.contains("Mis empresas", na=False), "⭐", "")
+d["mia"] = np.where(d["ticker"].isin(_fav_t), "⭐", "")
 
 
 # nota anterior (penúltima actualización) recalculada con los pesos actuales, para ver cambios
@@ -143,14 +159,14 @@ v.insert(0, "#", v.index + 1)
 _f1 = lambda x: "—" if pd.isna(x) else f"{x:.1f}"  # noqa: E731
 _cambios = d[(d["mia"] == "⭐") & (d["clas_prev"] != "") & (d["clasificacion"] != d["clas_prev"])]
 if len(_cambios):
-    with st.expander(f"🔔 Cambios de clasificación en tus empresas desde la actualización del "
+    with st.expander(f"🔔 Cambios de clasificación en tus favoritas desde la actualización del "
                      f"{fechas_hn[-2]} ({len(_cambios)})", expanded=len(_cambios) <= 8):
         for _, _r in _cambios.sort_values("cambio").iterrows():
             st.write(f"**{_r['nombre']}** ({_r['ticker']}): {_r['clas_prev']} → **{_r['clasificacion']}**  ·  "
                      f"nota {_f1(_r['nota_prev'])} → {_f1(_r['total'])}")
 
-tab1, tab2, tab3, tab_cmp, tab4 = st.tabs(
-    ["🏆 Ranking", "📈 Gráficos", "🔎 Ficha de empresa", "⚖️ Comparar", "ℹ️ Cómo funciona"])
+tab1, tab_seg, tab2, tab3, tab_cmp, tab4 = st.tabs(
+    ["🏆 Ranking", "⭐ Seguimiento", "📈 Gráficos", "🔎 Ficha de empresa", "⚖️ Comparar", "ℹ️ Cómo funciona"])
 
 # ---------------------------------------------------------------- ranking
 with tab1:
@@ -202,6 +218,72 @@ with tab1:
                "tendencia bajista (posible trampa de valor). «Fórm. mágica» premia empresas buenas y baratas a la vez.")
     st.download_button("⬇️ Descargar esta tabla (CSV)", v.to_csv(index=False).encode("utf-8"),
                        "ranking_filtrado.csv", "text/csv")
+
+# ---------------------------------------------------------------- seguimiento de favoritas
+with tab_seg:
+    fav = d[d["mia"] == "⭐"].sort_values("total", ascending=False, na_position="last")
+    if fav.empty:
+        st.info("Todavía no tienes favoritas. Añádelas en la barra lateral, en **⭐ Favoritas → Empresas en "
+                "seguimiento** (puedes escribir para buscar). La lista se guarda en el enlace de esta página.")
+    else:
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("En seguimiento", len(fav))
+        s2.metric("Nota media", _f1(fav["total"].mean()))
+        con_cambio = fav.dropna(subset=["cambio"])
+        if len(con_cambio):
+            sube, baja = con_cambio.loc[con_cambio["cambio"].idxmax()], con_cambio.loc[con_cambio["cambio"].idxmin()]
+            s3.metric("Mayor subida", str(sube["ticker"]), f"{sube['cambio']:+.1f}")
+            s4.metric("Mayor bajada", str(baja["ticker"]), f"{baja['cambio']:+.1f}")
+        else:
+            s3.metric("Mayor subida", "—")
+            s4.metric("Mayor bajada", "—")
+            st.caption("Los cambios de nota aparecerán cuando haya al menos dos actualizaciones guardadas.")
+
+        cols_seg = {
+            "ticker": "Ticker", "nombre": "Empresa", "total": "Nota", "cambio": "Cambio",
+            "clasificacion": "Clasificación", "puesto": "Puesto general", "tendencia": "Tendencia", "trampa": "⚠️",
+            "precio": "Precio", "moneda": "Moneda", "upside": "Potencial analistas %", "rev_bpa": "Rev. BPA 90 d %",
+            "mom_12m": "Rent. 12 meses %", "per": "PER", "cobertura": "Datos %",
+        }
+        st.dataframe(
+            fav[[c for c in cols_seg if c in fav]].rename(columns=cols_seg), hide_index=True, width="stretch",
+            column_config={
+                "Nota": st.column_config.ProgressColumn("Nota", min_value=0, max_value=100, format="%.1f"),
+                "Cambio": st.column_config.NumberColumn(format="%+.1f"),
+                "Puesto general": st.column_config.NumberColumn(format="%.0f"),
+                "Precio": st.column_config.NumberColumn(format="%.2f"),
+                "Potencial analistas %": st.column_config.NumberColumn(format="%.1f"),
+                "Rev. BPA 90 d %": st.column_config.NumberColumn(format="%+.1f"),
+                "Rent. 12 meses %": st.column_config.NumberColumn(format="%+.1f"),
+                "PER": st.column_config.NumberColumn(format="%.1f"),
+                "Datos %": st.column_config.NumberColumn(format="%.0f"),
+            })
+
+        if len(fechas_hn) >= 2:
+            hf = hn[hn["ticker"].isin(fav["ticker"])].copy()
+            for _b in BLOQUES:
+                if "s_" + _b not in hf:
+                    hf["s_" + _b] = np.nan
+            hf["Nota"] = puntuacion_total(hf, pesos)
+            figf = px.line(hf.sort_values("fecha"), x="fecha", y="Nota", color="nombre", markers=True,
+                           title="Evolución de la nota de tus favoritas (con los pesos actuales)")
+            figf.update_layout(height=420, yaxis_range=[0, 100], xaxis_title="", legend_title="")
+            st.plotly_chart(figf, width="stretch")
+            if len(con_cambio):
+                figc = px.bar(con_cambio.sort_values("cambio"), x="cambio", y="nombre", orientation="h",
+                              color="cambio", color_continuous_scale="RdYlGn", color_continuous_midpoint=0,
+                              title="Cambio de nota desde la actualización anterior",
+                              labels={"cambio": "Cambio", "nombre": ""})
+                figc.update_layout(height=max(260, 40 * len(con_cambio) + 120), coloraxis_showscale=False)
+                st.plotly_chart(figc, width="stretch")
+        else:
+            st.caption("📈 La evolución de la nota de tus favoritas aparecerá cuando haya al menos dos "
+                       "actualizaciones guardadas.")
+
+        st.caption("Para ver una empresa con detalle usa la pestaña **🔎 Ficha de empresa**, y para ponerlas una al "
+                   "lado de otra, **⚖️ Comparar** (se abre con tus favoritas preseleccionadas).")
+        st.download_button("⬇️ Descargar mis favoritas (CSV)", fav.to_csv(index=False).encode("utf-8"),
+                           "mis_favoritas.csv", "text/csv")
 
 # ---------------------------------------------------------------- gráficos
 with tab2:
@@ -437,6 +519,11 @@ Como la nota es relativa al sector, la media ronda 50: superar 85 es excepcional
 - **Fórmula mágica (0-100):** media de los percentiles de ROIC y earnings yield sobre todo el universo (excluye financieras). Premia empresas buenas y baratas a la vez.
 - **Tendencia del precio:** *Alcista* (rentabilidad a 12 meses y precio sobre su media de 200 sesiones, ambas positivas), *Bajista* (ambas negativas) o *Mixta*. El aviso ⚠️ señala empresas con valoración muy atractiva (bloque ≥ 70) cuyo precio sigue en tendencia bajista: pueden ser «trampas de valor».
 - **Cambio de nota y alertas:** cada actualización guarda la nota de todas las empresas. El dashboard muestra el cambio frente a la actualización anterior y avisa si una de **tus** empresas (⭐) ha cambiado de clasificación.
+
+**Favoritas y seguimiento**
+- En la barra lateral (**⭐ Favoritas**) eliges las empresas que quieres seguir. La pestaña **⭐ Seguimiento** las reúne con su nota, el cambio desde la última actualización, la tendencia del precio y la evolución de la nota.
+- Tu lista se guarda **en el enlace de la página**: añádelo a marcadores (o guárdalo) y volverá a abrirse con tus favoritas.
+- Las empresas de `universo_extra.csv` con la etiqueta «Mis empresas» aparecen preseleccionadas la primera vez (sirven para analizar empresas que no están en el universo). Cualquier otra empresa del ranking la puedes marcar al momento, sin esperar a ninguna actualización. Una vez que cambias la selección, se usa tu lista guardada en el enlace.
 
 **Reglas importantes**
 - Un dato que falta **no cuenta como cero**: el bloque (o la nota) se calcula con lo disponible y se indica el
