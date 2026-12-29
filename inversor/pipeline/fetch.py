@@ -109,6 +109,7 @@ def descargar_empresa(simbolo, nombre, indice, divisas, cfg, factory=None):
         "sector": sector, "sector_es": SECTORES_ES.get(sector, sector or "Sin sector"),
         "industria": info.get("industry") or "", "moneda": moneda_precio,
         "cap_mercado_eur_m": m["cap_mercado"] * fx_pe / 1e6,
+        "precio_eur": m["precio"] * fx_pe,
         "ingresos_eur_m": _f(ult.get("ingresos")) * fx_fe / 1e6,
         "beneficio_neto_eur_m": _f(ult.get("beneficio_neto")) * fx_fe / 1e6,
         "ejercicio": int(anual.index[-1]),
